@@ -1,0 +1,77 @@
+@import '@fontsource-variable/geist/index.css';
+@import '@fontsource-variable/geist-mono/index.css';
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-bg font-sans text-body text-fg antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-bg;
+  }
+
+  ::selection {
+    @apply bg-accent/40 text-fg;
+  }
+
+  /* Скроллбар в тон интерфейсу, чтобы тёмные панели не разрывались светлой полосой */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--ah-border)) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    @apply rounded-pill border-[3px] border-solid border-transparent bg-border bg-clip-padding;
+  }
+}
+
+@layer components {
+  /* Общая ширина контента: 1440 макета минус поля по 100px */
+  .page-shell {
+    @apply mx-auto w-full max-w-page px-6 xl:px-0;
+  }
+
+  .panel {
+    @apply rounded-lg border border-border bg-surface;
+  }
+
+  .kicker {
+    @apply font-mono text-mono-sm uppercase text-fg-dim;
+  }
+
+  .skeleton-shimmer {
+    background-image: linear-gradient(
+      90deg,
+      rgb(var(--ah-skeleton)) 0%,
+      rgb(var(--ah-skeleton) / 0.45) 50%,
+      rgb(var(--ah-skeleton)) 100%
+    );
+    background-size: 200% 100%;
+    @apply animate-shimmer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

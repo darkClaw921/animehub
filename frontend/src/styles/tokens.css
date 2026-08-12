@@ -1,0 +1,92 @@
+/* Дизайн-токены перенесены из animehub.pen.
+   Значения хранятся RGB-триплетами, чтобы Tailwind мог задавать прозрачность
+   через bg-accent/12 — в дизайне много полупрозрачных наложений (#582CFF1F и подобных). */
+
+:root,
+[data-theme='dark'] {
+  --ah-bg: 10 10 10;
+  --ah-surface: 18 18 22;
+  --ah-surface-2: 23 23 28;
+  --ah-surface-sunken: 12 12 17;
+  --ah-surface-violet: 23 16 48;
+  --ah-chip-violet: 28 17 64;
+  --ah-today: 18 16 42;
+
+  --ah-fg: 255 255 255;
+  --ah-fg-muted: 161 161 161;
+  --ah-fg-dim: 107 107 117;
+  --ah-fg-faint: 85 85 95;
+  --ah-fg-on-accent: 255 255 255;
+
+  --ah-border: 34 34 51;
+  --ah-accent: 88 44 255;
+  --ah-accent-2: 191 64 255;
+  --ah-accent-3: 0 242 255;
+
+  --ah-success: 34 197 94;
+  --ah-warning: 245 158 11;
+  --ah-danger: 239 68 68;
+  --ah-danger-surface: 26 18 20;
+
+  --ah-skeleton: 34 34 43;
+  --ah-veil: 255 255 255;
+  --ah-scrim: 10 10 10;
+
+  --ah-panel-a: #1b1140;
+  --ah-panel-b: #101018;
+  --ah-promo-a: #2a1160;
+  --ah-promo-b: #101018;
+  --ah-poster-a: #2b1a63;
+  --ah-poster-b: #0d0d13;
+  --ah-thumb-a: #241748;
+  --ah-thumb-b: #0e0e14;
+}
+
+/* Светлые значения сняты из того же .pen. В первой версии тема не переключается:
+   в экспорте светлых экранов нет, а оверлеи и скримы плеера не инвертируются механически. */
+[data-theme='light'] {
+  --ah-bg: 255 255 255;
+  --ah-surface: 247 247 250;
+  --ah-surface-2: 239 239 244;
+  --ah-surface-sunken: 242 242 245;
+  --ah-surface-violet: 244 240 255;
+  --ah-chip-violet: 239 234 255;
+  --ah-today: 241 237 255;
+
+  --ah-fg: 16 16 20;
+  --ah-fg-muted: 86 86 95;
+  --ah-fg-dim: 139 139 150;
+  --ah-fg-faint: 154 154 164;
+  --ah-fg-on-accent: 255 255 255;
+
+  --ah-border: 227 227 236;
+  --ah-accent: 83 38 232;
+  --ah-accent-2: 154 34 214;
+  --ah-accent-3: 14 143 166;
+
+  --ah-success: 22 163 74;
+  --ah-warning: 180 83 9;
+  --ah-danger: 220 38 38;
+  --ah-danger-surface: 253 241 241;
+
+  --ah-skeleton: 228 228 236;
+  --ah-veil: 0 0 0;
+  --ah-scrim: 255 255 255;
+
+  --ah-panel-a: #f1ecff;
+  --ah-panel-b: #fbfaff;
+  --ah-promo-a: #e9e1ff;
+  --ah-promo-b: #fbfaff;
+  --ah-poster-a: #e6dcff;
+  --ah-poster-b: #f4f2ff;
+  --ah-thumb-a: #e9e2ff;
+  --ah-thumb-b: #f5f4fb;
+}
+
+/* Поверх видео палитра всегда тёмная, какой бы ни была тема страницы */
+.on-media {
+  --ah-fg: 255 255 255;
+  --ah-fg-muted: 200 200 208;
+  --ah-veil: 255 255 255;
+  --ah-scrim: 10 10 10;
+}

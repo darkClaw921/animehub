@@ -1,0 +1,32 @@
+# Список серий на странице тайтла существует только как строка javascript:
+#   var data = {"1 серия":"338031578","2 серия":"568115023",};
+# Ключ — подпись серии, значение — идентификатор ролика на стороне сайта.
+# Селекторами такой список не достать, поэтому разбирается script_map.
+slug: animevost
+site_slug: animevost
+name: AnimeVost
+domains: [animevost.org, v2.vost.pw]
+# кодировку сайт объявляет сам (сейчас utf-8), профиль подсказывает лишь на случай молчания
+encoding: windows-1251
+# Заголовок собран в одну строку: «Красная река / Sora wa Akai Kawa no Hotori [1-6 из 12+]».
+# Счётчик серий в конце меняется с каждой новой серией, поэтому вырезается регулярным
+# выражением, а половинки названия разводятся по своим полям.
+title:
+  selector: ".shortstoryHead h1, h1"
+  strip_regex: '\[[^\]]*\]'
+  split: "/"
+  take: first
+title_romaji:
+  selector: ".shortstoryHead h1, h1"
+  strip_regex: '\[[^\]]*\]'
+  split: "/"
+  take: last
+description:
+  selector: ".shortstoryContent, .description"
+poster:
+  selector: 'meta[property="og:image"]'
+  attr: content
+episodes:
+  script_map:
+    var: data
+    number_regex: '(\d{1,4})\s*сери'

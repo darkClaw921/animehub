@@ -1,0 +1,39 @@
+# Единственный сервис и единственный проброшенный наружу порт.
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: animehub:latest
+    container_name: animehub
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8000"   # ЕДИНСТВЕННЫЙ маппинг порта во всём проекте
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite:////data/animehub.db
+      DATA_DIR: /data
+    volumes:
+      - ah-data:/data              # SQLite, кеш тел страниц и secret.key
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ah-data: {}

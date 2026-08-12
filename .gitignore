@@ -1,0 +1,30 @@
+# Зависимости
+node_modules/
+.venv/
+
+# Артефакты сборки: фронт собирается в образе, в репозиторий не кладётся
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+backend/app/static/
+
+# Кеши инструментов
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Данные и секреты: SECRET_KEY, база, кеш страниц — всё живёт вне репозитория
+.env
+*.db
+*.db-wal
+*.db-shm
+.local-data/
+backend/tmp/
+secret.key
+
+# Локальное окружение разработчика
+.DS_Store
+.idea/
+.vscode/
+.claude/settings.local.json
+*.log

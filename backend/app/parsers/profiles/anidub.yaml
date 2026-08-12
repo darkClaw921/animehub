@@ -1,0 +1,20 @@
+# На странице тайтла списка серий нет вовсе — там стоит один iframe плеера,
+# а перечень серий отдаёт уже сам плеер отдельным документом:
+#   <span data="s8/..." class="ourspan">1 серия</span>
+# Поэтому список собирается со страницы плеера, а ссылкой серии остаётся сам тайтл.
+slug: anidub
+site_slug: anidub
+name: AniDub
+domains: [online.anidub.com, anidub.com]
+title:
+  selector: "#news-title, h1"
+description:
+  selector: ".fdesc, .full-text"
+poster:
+  selector: 'meta[property="og:image"]'
+  attr: content
+episodes:
+  player:
+    iframe: "#playeriframe"
+    link: "span.ourspan"
+    number_regex: '(\d{1,4})\s*сери'

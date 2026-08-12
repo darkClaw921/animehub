@@ -1,0 +1,29 @@
+# AniMedia Online (amd.online) — движок DLE, разметка своя, не как у animedia.tv.
+#
+# Список серий лежит в одном блоке ссылками-номерами. Прямой ссылки на видео в разметке
+# нет: у каждой серии есть только адрес встраиваемого плеера в data-vlnk, который
+# раскрывает резолвер aser. У ещё не вышедших серий вместо плеера стоит внутренняя
+# ссылка «сообщить о выходе» — require_embed их отсекает.
+slug: amdonline
+site_slug: amdonline
+name: AniMedia Online
+domains: [amd.online]
+title:
+  selector: "h1"
+  strip: ["смотреть онлайн", "аниме"]
+title_romaji:
+  selector: ".amd-sub"
+description:
+  selector: ".amd-description"
+poster:
+  selector: 'meta[property="og:image"]'
+  attr: content
+year:
+  selector: ".amd-meta a"
+episodes:
+  container: ".kontaiher, section.buttttons"
+  link: "a.nav_video_links"
+  number_attr: data-vid
+  embed_attr: data-vlnk
+  require_embed: true
+  number_regex: '/episode/(\d{1,4})/'
