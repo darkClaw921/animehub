@@ -3,10 +3,12 @@ import { CirclePlay, Link2, LogOut, Search } from 'lucide-react'
 import { NavLink, useNavigate } from 'react-router-dom'
 
 import { TvModeToggle } from '@/components/layout/TvModeControls'
+import { VoiceSearchButton } from '@/components/layout/VoiceSearch'
 import { useLogout, useMe } from '@/features/auth/useAuth'
 import { cn } from '@/shared/lib/cn'
 import { looksLikeUrl } from '@/shared/lib/url'
 import { Button, ButtonLink } from '@/ui/Button'
+import { VoiceButton } from '@/ui/VoiceButton'
 
 const NAV = [
   { to: '/', label: 'Главная', end: true },
@@ -22,9 +24,8 @@ export function Header({ className }: { className?: string }) {
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
 
-  function submitSearch(event: React.FormEvent) {
-    event.preventDefault()
-    const value = query.trim()
+  function runSearch(raw: string) {
+    const value = raw.trim()
     if (!value) return
     // поле в шапке принимает и поисковый запрос, и ссылку на тайтл
     navigate(
@@ -32,6 +33,11 @@ export function Header({ className }: { className?: string }) {
         ? `/import?url=${encodeURIComponent(value)}`
         : `/catalog?q=${encodeURIComponent(value)}`,
     )
+  }
+
+  function submitSearch(event: React.FormEvent) {
+    event.preventDefault()
+    runSearch(query)
   }
 
   // Запас под overscan идёт на сам header, а не на обёртку: PageShell оборачивает
@@ -75,10 +81,10 @@ export function Header({ className }: { className?: string }) {
         </div>
 
         <div className="flex items-center gap-3.5">
-          {/* Поиск и «Добавить ссылку» скрыты на телевизоре: набирать текст пультом
+          {/* Поле поиска и «Добавить ссылку» скрыты на телевизоре: набирать текст пультом
               безнадёжно, а после ×1.5 они вдобавок перестают влезать в шапку и наезжают
-              на навигацию. Обе задачи начинаются со ссылки, то есть с клавиатуры — это
-              сценарий для телефона или компьютера. */}
+              на навигацию. Импорт по ссылке так и остаётся сценарием для телефона или
+              компьютера, а поиск возвращается голосом — VoiceSearchButton ниже. */}
           <form onSubmit={submitSearch} className="hidden md:block tv:hidden">
             <label className="flex w-[260px] items-center gap-2 rounded border border-border bg-surface px-3 py-2.5 focus-within:border-accent">
               <Search size={14} className="shrink-0 text-fg-dim" aria-hidden />
@@ -88,6 +94,15 @@ export function Header({ className }: { className?: string }) {
                 placeholder="Поиск аниме или ссылка"
                 aria-label="Поиск аниме или ссылка"
                 className="w-full bg-transparent text-ui-sm text-fg outline-none placeholder:text-fg-dim"
+              />
+              {/* Сказанное и подставляется в поле, и сразу ищется: диктовать, а потом
+                  тянуться к Enter — половина пользы */}
+              <VoiceButton
+                label="Найти голосом"
+                onResult={(text) => {
+                  setQuery(text)
+                  runSearch(text)
+                }}
               />
             </label>
           </form>
@@ -99,6 +114,9 @@ export function Header({ className }: { className?: string }) {
           >
             Добавить ссылку
           </ButtonLink>
+
+          {/* Единственный вход в поиск на телевизоре: поле рядом скрыто */}
+          <VoiceSearchButton className="hidden tv:inline-flex" />
 
           <TvModeToggle />
 

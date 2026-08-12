@@ -71,9 +71,14 @@ class SecurityHeadersMiddleware:
                 headers.setdefault("cross-origin-opener-policy", "same-origin")
                 headers.setdefault("cross-origin-resource-policy", "same-origin")
                 headers.setdefault("x-robots-tag", "noindex, nofollow")
+                # microphone=(self) — под голосовой ввод в поиске. Пустой список
+                # запрещает фичу и своему origin тоже, и Web Speech API в этом случае
+                # молча отдаёт not-allowed: ни запроса разрешения, ни внятной ошибки.
+                # Разрешено ровно своё происхождение, встраивать нас всё равно нельзя
+                # (frame-ancestors 'none'). Остальные датчики остаются закрытыми.
                 headers.setdefault(
                     "permissions-policy",
-                    "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
+                    "geolocation=(), microphone=(self), camera=(), payment=(), usb=()",
                 )
                 if not is_stream:
                     headers.setdefault("content-security-policy", CSP)

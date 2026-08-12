@@ -7,6 +7,7 @@ import { cn } from '@/shared/lib/cn'
 import { formatInt } from '@/shared/lib/ruFormat'
 import { Checkbox } from '@/ui/Checkbox'
 import { Dropdown, DropdownOption } from '@/ui/Dropdown'
+import { VoiceButton } from '@/ui/VoiceButton'
 
 interface CatalogFilterBarProps {
   filters: CatalogFilters
@@ -85,6 +86,9 @@ export function CatalogFilterBar({
             aria-label="Поиск по каталогу"
             className="w-full bg-transparent text-ui-sm text-fg outline-none placeholder:text-fg-dim"
           />
+          {/* Отдельной кнопки «искать» здесь нет: запрос уходит сам, через debounce
+              страницы каталога — так же, как при наборе руками */}
+          <VoiceButton label="Найти голосом" onResult={onSearchChange} />
         </label>
 
         <Dropdown
