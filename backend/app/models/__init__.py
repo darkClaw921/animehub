@@ -9,7 +9,7 @@ from app.models.anime import (
     FacetCount,
     Genre,
 )
-from app.models.episode import Episode, EpisodeSource, EpisodeSourceTrack
+from app.models.episode import Episode, EpisodeSkip, EpisodeSource, EpisodeSourceTrack
 from app.models.importing import (
     ImportJob,
     ImportJobCandidate,
@@ -34,6 +34,7 @@ __all__ = [
     "DomainBlocklist",
     "Episode",
     "EpisodeEvent",
+    "EpisodeSkip",
     "EpisodeSource",
     "EpisodeSourceTrack",
     "FacetCount",

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -48,7 +48,7 @@ from app.parsers.registry import AdapterRegistry
 from app.parsers.types import EpisodeRef, SourceRef, StreamRef, TitleCandidate
 from app.resolvers.registry import mirror_is_playable
 from app.security.sanitize import clean_log, clean_title
-from app.services import anime_service
+from app.services import anime_service, skips_service
 from app.workers.queue import enqueue, register
 
 log = logging.getLogger(__name__)
@@ -326,6 +326,16 @@ async def _enrich(candidate: TitleCandidate, registry: AdapterRegistry) -> Title
     candidate.studios = candidate.studios or extra.studios
     candidate.next_episode_no = candidate.next_episode_no or extra.next_episode_no
     candidate.next_episode_at = candidate.next_episode_at or extra.next_episode_at
+    candidate.airing_day_of_week = candidate.airing_day_of_week or extra.airing_day_of_week
+
+    # Статус берём у каталога, когда он говорит, что тайтл ещё выходит. Плееры и
+    # разборщики по профилю статуса не знают вовсе и оставляют значение по умолчанию —
+    # «вышло», — из-за чего выходящий тайтл выглядел завершённым. Обратное понижение
+    # здесь не делаем: сайт может заливать серии, о которых каталог ещё не знает.
+    if extra.status in ("ongoing", "announced") and candidate.status == "released":
+        candidate.status = extra.status
+    if extra.next_episode_at is not None and candidate.status == "released":
+        candidate.status = "ongoing"
     candidate.synonyms = list({*candidate.synonyms, *extra.synonyms})
     candidate.external_ids = {**extra.external_ids, **candidate.external_ids}
     return candidate
@@ -356,6 +366,12 @@ def _candidate_to_dict(candidate: TitleCandidate) -> dict[str, Any]:
         "rating_votes": candidate.rating_votes,
         "age_rating": candidate.age_rating,
         "external_ids": candidate.external_ids,
+        "next_episode_no": candidate.next_episode_no,
+        # снапшот уезжает в JSON-колонку, где datetime не переживёт сериализацию
+        "next_episode_at": (
+            candidate.next_episode_at.isoformat() if candidate.next_episode_at else ""
+        ),
+        "airing_day_of_week": candidate.airing_day_of_week,
     }
 
 
@@ -389,9 +405,24 @@ def _candidate_from_dict(data: dict[str, Any]) -> TitleCandidate:
                 ("rating_votes", 0),
                 ("age_rating", ""),
                 ("external_ids", {}),
+                ("next_episode_no", None),
+                ("airing_day_of_week", None),
             )
         },
+        next_episode_at=_parse_moment(data.get("next_episode_at")),
     )
+
+
+def _parse_moment(raw: Any) -> datetime | None:
+    """Дата из снапшота задания. Битую отметку молча пропускаем: без неё тайтл
+    просто останется без расписания, а вот исключение похоронило бы весь импорт."""
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(raw))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 @retry_on_locked()
@@ -567,6 +598,8 @@ def _save_job_episode(
                 ],
                 intro_start_sec=episode.opening[0] if episode.opening else None,
                 intro_end_sec=episode.opening[1] if episode.opening else None,
+                outro_start_sec=episode.ending[0] if episode.ending else None,
+                outro_end_sec=episode.ending[1] if episode.ending else None,
                 # Выбраны и новые серии, и уже известные библиотеке: по второй
                 # серия не заведётся заново, но к ней подключится зеркало этого
                 # источника — ради того сюда и приносят вторую ссылку на тот же
@@ -777,6 +810,12 @@ async def apply_task(payload: dict[str, Any]) -> None:
     if result.get("anime_id"):
         request_anime_previews(int(result["anime_id"]))
 
+    # дату следующей серии импорт уже принёс, но в расписание она попадёт только
+    # очередным часовым прогоном — а зритель ждёт её сразу после импорта
+    from app.workers.tasks.schedule_refresh import enqueue_refresh
+
+    enqueue_refresh(delay_sec=5)
+
 
 @retry_on_locked()
 def _apply_now(job_id: int, add_to_list: str | None) -> dict[str, int]:
@@ -853,8 +892,6 @@ def _apply_now(job_id: int, add_to_list: str | None) -> dict[str, int]:
                     title_ru=row.title,
                     duration_sec=row.duration_sec,
                     aired_at=row.aired_at,
-                    intro_start_sec=row.intro_start_sec,
-                    intro_end_sec=row.intro_end_sec,
                     status="published" if row.status == "found" else "needs_review",
                 )
                 db.add(episode)
@@ -868,9 +905,8 @@ def _apply_now(job_id: int, add_to_list: str | None) -> dict[str, int]:
                     episode.title_ru = row.title
                 if not episode.duration_sec and row.duration_sec:
                     episode.duration_sec = row.duration_sec
-                if episode.intro_start_sec is None and row.intro_start_sec is not None:
-                    episode.intro_start_sec = row.intro_start_sec
-                    episode.intro_end_sec = row.intro_end_sec
+
+            _store_skips(db, episode, row, site_id=site_id)
 
             if _upsert_episode_source(db, episode, source, row):
                 mirrors_added += 1
@@ -950,6 +986,8 @@ def _upsert_from_candidate(
         genres=candidate.genres,
         synonyms=candidate.synonyms,
         external_ids=candidate.external_ids,
+        next_episode_no=candidate.next_episode_no,
+        next_episode_at=candidate.next_episode_at,
         created_by_user_id=user_id,
     )
 
@@ -988,6 +1026,32 @@ def _upsert_anime_source(
         source.error_message = ""
         source.fail_count = 0
     return source
+
+
+def _store_skips(
+    db: Session, episode: Episode, row: ImportJobEpisode, *, site_id: int | None
+) -> None:
+    """Тайминги пропуска от источника. Подписаны сайтом: границы верны для его рипа, не вообще."""
+    if row.intro_start_sec is None and row.outro_start_sec is None:
+        return
+    opening = (
+        (row.intro_start_sec, row.intro_end_sec)
+        if row.intro_start_sec is not None and row.intro_end_sec is not None
+        else None
+    )
+    ending = (
+        (row.outro_start_sec, row.outro_end_sec)
+        if row.outro_start_sec is not None and row.outro_end_sec is not None
+        else None
+    )
+    skips_service.store_from_source(
+        db,
+        episode.id,
+        opening=opening,
+        ending=ending,
+        source_slug=skips_service.site_slug_of(db, site_id),
+        ref_duration_sec=row.duration_sec or episode.duration_sec or 0,
+    )
 
 
 def _upsert_episode_source(

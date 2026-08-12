@@ -250,7 +250,13 @@ def update_me(
     user: CurrentUser,
     _csrf: CsrfProtected = None,
 ) -> UserOut:
-    user.settings_json = payload.settings.model_dump()
+    # Присланное дописывается к сохранённому, а не заменяет его целиком: экраны шлют
+    # только те настройки, которыми управляют — панель списков не знает про плеер, —
+    # и полная запись обнуляла бы чужие ключи до значений по умолчанию.
+    user.settings_json = {
+        **(user.settings_json or {}),
+        **payload.settings.model_dump(exclude_unset=True),
+    }
     db.commit()
     return _user_out(db, user)
 

@@ -1,5 +1,8 @@
 /** Типы, общие для всего приложения. Соответствуют схемам бэкенда. */
 
+/** Пропуск заставок: эндинг вынесен отдельно — его музыку многие досматривают намеренно. */
+export type SkipMode = 'off' | 'button' | 'auto_opening' | 'auto_all'
+
 export interface UserSettings {
   tz: string
   autoplay: boolean
@@ -7,6 +10,7 @@ export interface UserSettings {
   preferred_audio: string | null
   list_sort: string
   per_page: number
+  skip_mode: SkipMode
 }
 
 export interface User {

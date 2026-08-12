@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class SiteRefOut(BaseModel):
@@ -67,6 +68,37 @@ class EpisodeDetailOut(BaseModel):
     prev_episode: EpisodeRefOut | None = None
     next_episode: EpisodeRefOut | None = None
     progress: ProgressOut | None = None
+
+
+class SkipSegmentOut(BaseModel):
+    """Отрезок, который плеер предлагает пропустить."""
+
+    kind: str
+    start_sec: int
+    end_sec: int
+    provider: str
+    source_label: str = ""
+    # seek — перемотать внутри файла, next — предложить следующую серию
+    action: str = "seek"
+    label: str = ""
+    # можно ли перематывать без спроса: у неточного отрезка остаётся только кнопка
+    auto_ok: bool = False
+    is_user: bool = False
+
+
+class SkipsOut(BaseModel):
+    episode_id: int
+    duration_sec: int = 0
+    items: list[SkipSegmentOut] = []
+
+
+class SkipMarkIn(BaseModel):
+    """Отметка зрителя. Начало опенинга можно не указывать — важен его конец."""
+
+    kind: Literal["opening", "ending", "recap", "preview"]
+    start_sec: int | None = Field(None, ge=0)
+    end_sec: int | None = Field(None, ge=0)
+    duration_sec: int = Field(0, ge=0)
 
 
 class MirrorOut(BaseModel):

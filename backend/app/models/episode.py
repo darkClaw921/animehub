@@ -23,6 +23,8 @@ CATEGORIES = ("regular", "movie", "special", "ova")
 EP_STATUSES = ("published", "placeholder", "needs_review")
 STREAM_KINDS = ("hls", "mp4", "dash")
 HEALTHS = ("stable", "slow", "unavailable", "geo_blocked", "unknown")
+SKIP_KINDS = ("opening", "ending", "recap", "preview")
+SKIP_PROVIDERS = ("site", "aniskip", "user")
 
 
 class Episode(Base):
@@ -58,9 +60,9 @@ class Episode(Base):
     aired_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
     thumbnail_url: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
-    intro_start_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    intro_end_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    outro_start_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # когда у внешнего каталога последний раз спрашивали тайминги этой серии: без отметки
+    # пустой ответ заставлял бы ходить наружу при каждом открытии плеера
+    skips_checked_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     mirrors_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="published")
@@ -73,10 +75,56 @@ class Episode(Base):
     mirrors: Mapped[list[EpisodeSource]] = relationship(
         back_populates="episode", cascade="all, delete-orphan"
     )
+    skips: Mapped[list[EpisodeSkip]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan"
+    )
 
     @property
     def display_number(self) -> str:
         return f"{self.number}.{self.sub_number}" if self.sub_number else str(self.number)
+
+
+class EpisodeSkip(Base):
+    """Отрезок, который зритель может пропустить: опенинг, эндинг, повтор прошлой серии, анонс.
+
+    Отдельная таблица, а не колонки у серии: один и тот же опенинг измеряют и сайт, и внешний
+    каталог, и сам зритель, причём каждый — на своём рипе. Длина серии у разных озвучек
+    отличается, а вместе с ней уезжают и границы, поэтому отрезок хранится вместе с длиной,
+    для которой он верен: по ней потом видно, можно ли резать вслепую.
+    """
+
+    __tablename__ = "episode_skips"
+    __table_args__ = (
+        CheckConstraint(f"kind IN {SKIP_KINDS}", name="kind"),
+        CheckConstraint(f"provider IN {SKIP_PROVIDERS}", name="provider"),
+        UniqueConstraint(
+            "episode_id", "kind", "provider", "source_slug", name="uq_episode_skips_key"
+        ),
+        Index("ix_episode_skips_episode", "episode_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    episode_id: Mapped[int] = mapped_column(
+        ForeignKey("episodes.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    start_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    end_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    provider: Mapped[str] = mapped_column(String(10), nullable=False, default="site")
+    # какой именно сайт отдал отрезок; у каталога и у зрителя сайта нет — пустая строка,
+    # а не NULL: колонка входит в UNIQUE, а в SQLite NULL никогда не равен NULL
+    source_slug: Mapped[str] = mapped_column(String(40), nullable=False, default="")
+    # длина рипа, на котором отрезок измерен; 0 — источник её не назвал
+    ref_duration_sec: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UtcDateTime, nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    episode: Mapped[Episode] = relationship(back_populates="skips")
 
 
 class EpisodeSource(Base):

@@ -16,6 +16,13 @@ export interface PlayerMenuOption {
   note?: string
 }
 
+/** Действие под списком: в отличие от выбора, ничего не «включает», а делает что-то сразу. */
+export interface PlayerMenuAction {
+  label: string
+  onSelect: () => void
+  disabled?: boolean
+}
+
 export interface PlayerMenuProps {
   /** Что написано на кнопке. */
   trigger: string
@@ -24,6 +31,7 @@ export interface PlayerMenuProps {
   options: PlayerMenuOption[]
   value: string
   onSelect: (value: string) => void
+  actions?: PlayerMenuAction[]
   className?: string
 }
 
@@ -33,6 +41,7 @@ export function PlayerMenu({
   options,
   value,
   onSelect,
+  actions,
   className,
 }: PlayerMenuProps) {
   const [open, setOpen] = useState(false)
@@ -82,7 +91,11 @@ export function PlayerMenu({
           id={menuId}
           role="menu"
           aria-label={title}
-          className="absolute bottom-full right-0 z-20 mb-2 min-w-[148px] overflow-hidden rounded-lg border border-fg/15 bg-scrim/95 py-1 shadow-poster backdrop-blur-sm"
+          className={cn(
+            'absolute bottom-full right-0 z-20 mb-2 overflow-hidden rounded-lg border border-fg/15 bg-scrim/95 py-1 shadow-poster backdrop-blur-sm',
+            // подписи действий длиннее названий уровней качества и в узкое меню не влезают
+            actions?.length ? 'min-w-[208px]' : 'min-w-[148px]',
+          )}
         >
           <div className="px-3 py-1.5 font-mono text-mono-xs uppercase tracking-[1px] text-fg/45">
             {title}
@@ -112,6 +125,26 @@ export function PlayerMenu({
               </button>
             )
           })}
+
+          {actions && actions.length > 0 && (
+            <div className="mt-1 border-t border-fg/12 pt-1">
+              {actions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  role="menuitem"
+                  disabled={action.disabled}
+                  onClick={() => {
+                    action.onSelect()
+                    setOpen(false)
+                  }}
+                  className="flex w-full items-center whitespace-nowrap px-3 py-1.5 pl-[33px] text-left text-ui-sm text-fg/85 transition-colors hover:bg-veil/10 disabled:opacity-40"
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

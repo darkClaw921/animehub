@@ -62,6 +62,27 @@ export interface EpisodeDetail {
   progress: WatchProgress | null
 }
 
+/** Отрезок, который плеер предлагает пропустить. */
+export interface SkipSegment {
+  kind: 'opening' | 'ending' | 'recap' | 'preview'
+  start_sec: number
+  end_sec: number
+  provider: 'site' | 'aniskip' | 'user'
+  source_label: string
+  /** seek — перемотать внутри файла, next — предложить следующую серию. */
+  action: 'seek' | 'next'
+  label: string
+  /** Можно ли перематывать без спроса: у неточного отрезка остаётся только кнопка. */
+  auto_ok: boolean
+  is_user: boolean
+}
+
+export interface SkipsResponse {
+  episode_id: number
+  duration_sec: number
+  items: SkipSegment[]
+}
+
 export interface Mirror {
   id: number
   site: SiteRef

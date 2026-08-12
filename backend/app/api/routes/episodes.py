@@ -12,7 +12,7 @@ import logging
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -50,12 +50,16 @@ from app.schemas.episode import (
     NextEpisodesOut,
     ProgressOut,
     SiteRefOut,
+    SkipMarkIn,
+    SkipSegmentOut,
+    SkipsOut,
     SubtitleOptionOut,
 )
 from app.schemas.stream import StreamTicketOut, SubtitleTrackOut
+from app.services import skips_service
 from app.stream import health
 from app.stream.context import ContextFactory, host_of, revoke_for_source
-from app.stream.proxy import ensure_proxy_enabled
+from app.stream.proxy import ensure_proxy_enabled, get_client
 from app.workers.tasks import previews
 
 log = logging.getLogger(__name__)
@@ -76,6 +80,8 @@ BLOCK_LABELS = {
 }
 NEXT_LIMIT_DEFAULT = 8
 AUTOPLAY_DELAY_SEC = 10
+# длина заставки, когда вторую границу отметки взять неоткуда: полторы минуты — типичный опенинг
+TYPICAL_SKIP_SEC = 90
 
 
 # --- вспомогательные выборки -------------------------------------------------
@@ -311,9 +317,9 @@ def episode_detail(
         duration_sec=episode.duration_sec,
         aired_at=episode.aired_at,
         thumbnail_url=episode.thumbnail_url,
-        intro_start_sec=episode.intro_start_sec,
-        intro_end_sec=episode.intro_end_sec,
-        outro_start_sec=episode.outro_start_sec,
+        # тайминги живут в episode_skips, у карточки же они остались тремя полями:
+        # это вариант по умолчанию, без оглядки на то, какое зеркало сейчас играет
+        **skips_service.projection(db, episode.id),
         mirrors_count=episode.mirrors_count,
         status=episode.status,
         meta_updated_at=episode.meta_updated_at,
@@ -656,6 +662,160 @@ def report_mirror(
         role_label=ROLE_LABELS[role],
         report_count=mirror.report_count,
         revoked_contexts=revoked,
+    )
+
+
+def _skips_out(episode: Episode, segments: list, duration_sec: int) -> SkipsOut:
+    return SkipsOut(
+        episode_id=episode.id,
+        duration_sec=duration_sec,
+        items=[
+            SkipSegmentOut(
+                kind=seg.kind,
+                start_sec=seg.start_sec,
+                end_sec=seg.end_sec,
+                provider=seg.provider,
+                source_label=skips_service.PROVIDER_LABELS.get(seg.provider, ""),
+                action=seg.action,
+                label=seg.label,
+                auto_ok=seg.auto_ok,
+                is_user=seg.provider == "user",
+            )
+            for seg in segments
+        ],
+    )
+
+
+@router.get("/{episode_id}/skips")
+async def episode_skips(
+    request: Request,
+    db: DbSession,
+    user: CurrentUser,
+    episode_id: int = Path(ge=1),
+    duration_sec: int = Query(0, ge=0, le=24 * 3600),
+    mirror_id: int | None = Query(None, ge=1),
+) -> SkipsOut:
+    """Отрезки для пропуска.
+
+    Длительность приходит от плеера, а не берётся из базы: у зеркал она заполнена редко,
+    а внешний каталог отдаёт тайминги именно под длину рипа — с чужой длиной он вернёт
+    отрезок, который промахнётся мимо заставки.
+    """
+    episode = _episode_or_404(db, episode_id)
+    mirror = None
+    if mirror_id is not None:
+        mirror = db.scalars(
+            select(EpisodeSource)
+            .options(joinedload(EpisodeSource.site))
+            .where(EpisodeSource.id == mirror_id, EpisodeSource.episode_id == episode.id)
+        ).first()
+
+    if skips_service.external_due(episode) and duration_sec > 0:
+        try:
+            if await skips_service.fetch_external(
+                db, episode, client=get_client(request), duration_sec=duration_sec
+            ):
+                log.info("тайминги серии #%s дополнены каталогом", episode.id)
+            db.commit()
+        except Exception:  # noqa: BLE001
+            # каталог — приятное дополнение, а не условие работы плеера: своё отдаём всегда
+            log.exception("каталог таймингов не отработал для серии #%s", episode.id)
+            db.rollback()
+
+    segments = skips_service.segments_for(
+        db, episode, mirror=mirror, duration_sec=duration_sec
+    )
+    return _skips_out(episode, segments, duration_sec)
+
+
+@router.put("/{episode_id}/skips", dependencies=[Depends(rate_limit("skip_mark", per_user=True))])
+def mark_skip(
+    payload: SkipMarkIn,
+    db: DbSession,
+    user: CurrentUser,
+    episode_id: int = Path(ge=1),
+    _csrf: CsrfProtected = None,
+) -> SkipsOut:
+    """Отметка зрителя. Общая для всех — границы заставки это свойство серии, а не вкус.
+
+    Границы отмечаются по одной: зритель нажимает кнопку там, где заставка началась, и
+    там, где кончилась, — в любом порядке. Недостающая берётся из его же прошлой отметки.
+    """
+    episode = _episode_or_404(db, episode_id)
+    if payload.start_sec is None and payload.end_sec is None:
+        raise ApiError(422, "skip_no_bound", "Не указана ни одна граница отрезка")
+
+    duration = payload.duration_sec or episode.duration_sec or 0
+    start, end = _mark_span(db, episode, payload, duration=duration)
+
+    if end - start < skips_service.MIN_SPAN_SEC:
+        raise ApiError(422, "skip_too_short", "Отрезок слишком короткий")
+    if duration and end > duration:
+        raise ApiError(422, "skip_out_of_range", "Отрезок выходит за пределы серии")
+    if duration and end - start > duration // 2:
+        raise ApiError(422, "skip_too_long", "Отрезок длиннее половины серии")
+
+    skips_service.set_manual(
+        db,
+        episode,
+        kind=payload.kind,
+        start_sec=start,
+        end_sec=end,
+        duration_sec=duration,
+        user_id=user.id,
+    )
+    db.commit()
+    return _skips_out(
+        episode, skips_service.segments_for(db, episode, duration_sec=duration), duration
+    )
+
+
+def _mark_span(
+    db: Session, episode: Episode, payload: SkipMarkIn, *, duration: int
+) -> tuple[int, int]:
+    """Границы отметки. Названа одна — вторую достраиваем, чтобы отрезок остался целым.
+
+    Опорой служит прошлая отметка того же типа: зритель ставит начало и конец разными
+    нажатиями и в любом порядке, поэтому второе нажатие обязано подхватить первое, а не
+    начать разметку заново. Если опоры нет, берётся типичная длина заставки.
+    """
+    known = {
+        seg.kind: seg for seg in skips_service.segments_for(db, episode, duration_sec=duration)
+    }
+    previous = known.get(payload.kind)
+    start, end = payload.start_sec, payload.end_sec
+
+    if start is None:
+        if previous is not None and previous.start_sec < (end or 0):
+            start = previous.start_sec
+        else:
+            start = max(0, (end or 0) - TYPICAL_SKIP_SEC)
+    if end is None:
+        if previous is not None and previous.end_sec > start:
+            end = previous.end_sec
+        elif payload.kind == "ending":
+            # титры почти всегда идут до конца файла — если это не так, зритель отметит конец
+            end = duration or start + TYPICAL_SKIP_SEC
+        else:
+            end = start + TYPICAL_SKIP_SEC
+    return start, min(end, duration) if duration else end
+
+
+@router.delete("/{episode_id}/skips/{kind}")
+def delete_skip(
+    db: DbSession,
+    user: CurrentUser,
+    episode_id: int = Path(ge=1),
+    kind: str = Path(max_length=10),
+    _csrf: CsrfProtected = None,
+) -> SkipsOut:
+    """Снимает отметку зрителя — под ней снова оказываются данные сайта или каталога."""
+    episode = _episode_or_404(db, episode_id)
+    skips_service.clear_manual(db, episode.id, "" if kind == "all" else kind)
+    db.commit()
+    duration = episode.duration_sec or 0
+    return _skips_out(
+        episode, skips_service.segments_for(db, episode, duration_sec=duration), duration
     )
 
 

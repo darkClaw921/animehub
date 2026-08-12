@@ -73,6 +73,9 @@ class Anime(Base):
     airing_tz: Mapped[str] = mapped_column(String(40), nullable=False, default="Asia/Tokyo")
     next_episode_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     next_episode_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
+    # когда у каталога последний раз спрашивали дату следующей серии: без отметки
+    # завершённые тайтлы опрашивались бы наравне с выходящими на каждом прогоне
+    airing_checked_at: Mapped[datetime | None] = mapped_column(UtcDateTime, nullable=True)
 
     # денормализованные счётчики — под фильтры и метрики каталога
     sources_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

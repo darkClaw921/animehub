@@ -33,6 +33,24 @@ class SourceRef:
 
 
 @dataclass(slots=True)
+class AiringUpdate:
+    """Что каталог знает про эфир тайтла прямо сейчас.
+
+    Отдельная лёгкая структура, а не полная карточка: расписание переспрашивает даты
+    регулярно и пачками, и тянуть ради даты описание с постером незачем. Пустое
+    next_episode_at — это ответ, а не отсутствие ответа: у завершённого тайтла
+    следующей серии нет, и сохранённую дату надо снять.
+    """
+
+    anilist_id: str = ""
+    mal_id: str = ""
+    status: str = ""
+    episodes_total: int = 0
+    next_episode_no: int | None = None
+    next_episode_at: datetime | None = None
+
+
+@dataclass(slots=True)
 class StreamRef:
     """Прямая ссылка на поток конкретного качества."""
 

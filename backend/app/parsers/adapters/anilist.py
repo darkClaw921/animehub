@@ -15,6 +15,7 @@ from typing import Any
 
 from app.parsers.base import SourceAdapter
 from app.parsers.types import (
+    AiringUpdate,
     Capability,
     EpisodeRef,
     LinkVerdict,
@@ -50,6 +51,25 @@ query($search: String, $perPage: Int) {{
   Page(perPage: $perPage) {{ media(search: $search, type: ANIME) {{ {MEDIA_FIELDS} }} }}
 }}
 """
+
+# Расписанию нужна только дата, поэтому здесь свой короткий набор полей: за один
+# запрос спрашиваем сразу о полусотне тайтлов, и тянуть на каждый описание с
+# постером — значит без нужды получить ответ в сотни килобайт.
+AIRING_FIELDS = "id idMal status episodes nextAiringEpisode { episode airingAt }"
+
+QUERY_AIRING_BY_ID = f"""
+query($ids: [Int], $perPage: Int) {{
+  Page(perPage: $perPage) {{ media(id_in: $ids, type: ANIME) {{ {AIRING_FIELDS} }} }}
+}}
+"""
+QUERY_AIRING_BY_MAL = f"""
+query($ids: [Int], $perPage: Int) {{
+  Page(perPage: $perPage) {{ media(idMal_in: $ids, type: ANIME) {{ {AIRING_FIELDS} }} }}
+}}
+"""
+
+# у AniList на страницу не больше 50 записей
+AIRING_BATCH = 50
 
 FORMAT_MAP = {
     "TV": "tv",
@@ -180,6 +200,47 @@ class AniListAdapter(SourceAdapter):
         if not media:
             return None
         return self._to_title(media, f"https://anilist.co/anime/{media.get('id')}")
+
+    async def fetch_airing(
+        self, ids: list[str] | list[int], *, by_mal: bool = False
+    ) -> list[AiringUpdate] | None:
+        """Даты следующих серий сразу для пачки тайтлов.
+
+        None означает «каталог не ответил» и отличается от пустого списка, за которым
+        стоит настоящий ответ: раз тайтла в выдаче нет, дату по нему обновлять нечем.
+        Смешивать их нельзя — иначе сбой сети снял бы у всех даты как устаревшие.
+        """
+        numeric = [int(value) for value in ids if str(value).isdigit()]
+        if not numeric:
+            return []
+
+        query = QUERY_AIRING_BY_MAL if by_mal else QUERY_AIRING_BY_ID
+        updates: list[AiringUpdate] = []
+        for start in range(0, len(numeric), AIRING_BATCH):
+            chunk = numeric[start : start + AIRING_BATCH]
+            data = await self._query(query, {"ids": chunk, "perPage": AIRING_BATCH})
+            if data is None:
+                return None
+            for media in ((data.get("Page") or {}).get("media") or []):
+                updates.append(self._to_airing(media))
+        return updates
+
+    @staticmethod
+    def _to_airing(media: dict[str, Any]) -> AiringUpdate:
+        next_ep = media.get("nextAiringEpisode") or {}
+        airing_at = (
+            datetime.fromtimestamp(next_ep["airingAt"], tz=timezone.utc)
+            if next_ep.get("airingAt")
+            else None
+        )
+        return AiringUpdate(
+            anilist_id=str(media.get("id") or ""),
+            mal_id=str(media.get("idMal") or ""),
+            status=STATUS_MAP.get(media.get("status") or "", ""),
+            episodes_total=media.get("episodes") or 0,
+            next_episode_no=next_ep.get("episode"),
+            next_episode_at=airing_at,
+        )
 
     async def fetch_episodes(
         self, url: str, title: TitleCandidate | None

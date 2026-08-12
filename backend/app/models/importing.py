@@ -216,6 +216,8 @@ class ImportJobEpisode(Base):
     tracks_json: Mapped[list | None] = mapped_column(JSONText, nullable=True)
     intro_start_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
     intro_end_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outro_start_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    outro_end_sec: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Отсюда «ВЫБРАНО 6 ИЗ 9». Выбираются и новые серии, и уже известные библиотеке:
     # вторые принесут только зеркало своего источника, но ради этого вторую ссылку
