@@ -29,7 +29,7 @@ from app.parsers.dedup import Outcome, classify, load_existing_keys
 from app.parsers.registry import AdapterRegistry
 from app.resolvers.registry import mirror_is_playable
 from app.security.sanitize import clean_title
-from app.services import anime_service
+from app.services import anime_service, skips_service
 from app.workers.queue import enqueue, register
 
 log = logging.getLogger(__name__)
@@ -142,13 +142,24 @@ def _store_new_episode(source_id: int, episode, *, needs_review: bool = False) -
                 title_ru=clean_title(episode.title),
                 duration_sec=episode.duration_sec,
                 aired_at=episode.aired_at,
-                intro_start_sec=episode.opening[0] if episode.opening else None,
-                intro_end_sec=episode.opening[1] if episode.opening else None,
                 status="needs_review" if needs_review else "published",
             )
             db.add(row)
             db.flush()
             db.add(EpisodeEvent(anime_id=source.anime_id, episode_id=row.id, kind="new_episode"))
+
+        # Тайминги дописываем и уже известным сериям: сайт мог проставить их позже, чем
+        # мы забрали список, а раньше они попадали в базу только вместе с новой серией —
+        # то есть у давно импортированного тайтла не появлялись никогда.
+        if episode.opening or episode.ending:
+            skips_service.store_from_source(
+                db,
+                row.id,
+                opening=episode.opening,
+                ending=episode.ending,
+                source_slug=skips_service.site_slug_of(db, source.site_id),
+                ref_duration_sec=episode.duration_sec or row.duration_sec or 0,
+            )
 
         external_key = episode.page_url or f"{source.id}-{episode.number}"
         exists = db.scalar(

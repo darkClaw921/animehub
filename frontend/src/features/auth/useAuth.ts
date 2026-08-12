@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError, api, resetCsrf } from '@/shared/api/client'
 import { qk } from '@/shared/api/queryKeys'
-import type { AuthPolicy, User } from '@/shared/types/domain'
+import type { AuthPolicy, User, UserSettings } from '@/shared/types/domain'
 
 /** Текущий пользователь. 401 здесь — не ошибка, а «гость», поэтому ретраев нет. */
 export function useMe() {
@@ -18,6 +18,18 @@ export function useMe() {
     },
     staleTime: 60_000,
     retry: false,
+  })
+}
+
+/**
+ * Частичное изменение настроек: экран шлёт только то, чем управляет.
+ * Сервер дописывает присланное к сохранённому, поэтому чужие ключи не страдают.
+ */
+export function useSaveSettings() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (settings: Partial<UserSettings>) => api.patch<User>('/auth/me', { settings }),
+    onSuccess: (user) => queryClient.setQueryData(qk.auth.me, user),
   })
 }
 

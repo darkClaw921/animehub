@@ -43,6 +43,10 @@ class User(Base):
         "preferred_audio": None,
         "list_sort": "last_watched",
         "per_page": 12,
+        # off — кнопок пропуска нет, button — кнопка, auto_opening — опенинг и вступление
+        # пропускаются сами, auto_all — вместе с эндингом. Эндинг вынесен отдельно потому,
+        # что его музыку многие досматривают намеренно.
+        "skip_mode": "button",
     }
 
     @property

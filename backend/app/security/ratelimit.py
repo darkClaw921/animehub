@@ -32,6 +32,8 @@ RULES: dict[str, Rule] = {
     "stream_ticket": Rule(60, 60),
     "stream_proxy": Rule(300, 60),
     "rescan": Rule(20, 3600),
+    # отметка заставки видна всем зрителям, поэтому её частота ограничена как у жалобы
+    "skip_mark": Rule(30, 3600),
     "api_ip": Rule(600, 60),
 }
 

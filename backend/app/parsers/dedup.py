@@ -23,15 +23,6 @@ class Outcome(StrEnum):
     NEEDS_REVIEW = "needs_review"
 
 
-# чьим данным верить, если поле пришло из нескольких источников
-FIELD_TRUST = {
-    "title": ("anilibria", "jikan", "anilist", "profile", "generic"),
-    "aired_at": ("anilist", "anilibria", "generic"),
-    "duration_sec": ("anilibria", "generic"),
-    "intro": ("anilibria",),
-}
-
-
 @dataclass(slots=True)
 class DedupDecision:
     episode: EpisodeRef
@@ -144,20 +135,3 @@ def build_report(decisions: list[DedupDecision], *, episodes_total: int = 0) -> 
         1 for d in decisions if d.outcome == Outcome.FOUND and d.episode.streams
     )
     return report
-
-
-def merge_episode_fields(target: EpisodeRef, extra: EpisodeRef, source_slug: str) -> EpisodeRef:
-    """Дополняет серию данными другого источника, не затирая более достоверные поля."""
-    if not target.title and extra.title:
-        target.title = extra.title
-    if not target.title_ru and extra.title_ru:
-        target.title_ru = extra.title_ru
-    if not target.duration_sec and extra.duration_sec:
-        target.duration_sec = extra.duration_sec
-    if not target.aired_at and extra.aired_at:
-        target.aired_at = extra.aired_at
-    if not target.opening and extra.opening and source_slug in FIELD_TRUST["intro"]:
-        target.opening = extra.opening
-    target.streams.extend(extra.streams)
-    target.tracks.extend(extra.tracks)
-    return target

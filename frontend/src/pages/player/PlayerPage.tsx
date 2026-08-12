@@ -11,9 +11,12 @@ import { MirrorTable } from '@/components/player/MirrorTable'
 import { NextEpisodesPanel } from '@/components/player/NextEpisodesPanel'
 import { VideoPlayer } from '@/components/player/VideoPlayer'
 import {
+  useDeleteSkips,
   useEpisodeDetail,
   useEpisodeLookup,
   useEpisodeMirrors,
+  useEpisodeSkips,
+  useMarkSkip,
   useMarkWatched,
   useNextEpisodes,
   useReportMirror,
@@ -21,9 +24,12 @@ import {
   useStreamTicket,
   saveProgressBeacon,
 } from '@/features/player/queries'
+import type { SkipSegment } from '@/features/player/types'
+import { useMe, useSaveSettings } from '@/features/auth/useAuth'
 import { ApiError } from '@/shared/api/client'
 import { cn } from '@/shared/lib/cn'
 import { sourcesLabelGenitive } from '@/shared/lib/ruFormat'
+import type { SkipMode } from '@/shared/types/domain'
 import { Button } from '@/ui/Button'
 import { episodePreview } from '@/ui/PosterArt'
 import { ErrorPanel } from '@/ui/StatePanel'
@@ -60,11 +66,21 @@ export default function PlayerPage() {
   // куда вернуться после нового билета: прогресс сохраняется раз в десять секунд
   // и на момент смены качества успевает отстать на эти же десять секунд
   const [resumeAt, setResumeAt] = useState<number | null>(null)
+  // фактическая длительность файла: её знает только плеер, а тайминги пропуска верны
+  // именно под неё — у другой озвучки границы заставки уже другие
+  const [playedDuration, setPlayedDuration] = useState(0)
 
   const ticket = useStreamTicket(episodeId, mirrorId, quality)
   const saveProgress = useSaveProgress()
   const markWatched = useMarkWatched()
   const reportMirror = useReportMirror()
+
+  const me = useMe()
+  const saveSettings = useSaveSettings()
+  const skipMode = (me.data?.settings.skip_mode ?? 'button') as SkipMode
+  const skips = useEpisodeSkips(episodeId, Math.round(playedDuration), ticket.data?.mirror_id)
+  const markSkip = useMarkSkip()
+  const clearSkips = useDeleteSkips()
 
   // Смена серии сбрасывает выбранное зеркало — у новой серии свои id
   useEffect(() => {
@@ -73,6 +89,7 @@ export default function PlayerPage() {
     setSavedAt('')
     setQuality(undefined)
     setResumeAt(null)
+    setPlayedDuration(0)
   }, [episodeId])
 
   useEffect(() => {
@@ -158,6 +175,56 @@ export default function PlayerPage() {
     setResumeAt(positionSec)
     setQuality(next)
   }, [])
+
+  const handleMarkSkip = useCallback(
+    (
+      kind: SkipSegment['kind'],
+      edge: 'start' | 'end',
+      positionSec: number,
+      durationSec: number,
+    ) => {
+      if (!episodeId) return
+      const at = Math.round(positionSec)
+      markSkip.mutate({
+        episodeId,
+        kind,
+        // отмечается одна граница за нажатие: вторую сервер берёт из прошлой отметки
+        ...(edge === 'start' ? { start_sec: at } : { end_sec: at }),
+        duration_sec: Math.round(durationSec),
+      })
+    },
+    [episodeId, markSkip],
+  )
+
+  const handleClearSkips = useCallback(() => {
+    if (episodeId) clearSkips.mutate({ episodeId, kind: 'all' })
+  }, [episodeId, clearSkips])
+
+  const handleSkipMode = useCallback(
+    (mode: SkipMode) => saveSettings.mutate({ skip_mode: mode }),
+    [saveSettings],
+  )
+
+  /**
+   * Пропуск — это перемотка, и она должна дойти до сервера сразу: иначе перезагрузка
+   * страницы через пару секунд вернёт зрителя ровно туда, откуда он только что ушёл.
+   */
+  const handleSkipped = useCallback(
+    (positionSec: number, durationSec: number) => {
+      if (!episodeId || positionSec < 1) return
+      lastSent.current = Date.now()
+      saveProgress.mutate(
+        {
+          episodeId,
+          position_sec: Math.floor(positionSec),
+          duration_sec: durationSec > 0 ? Math.floor(durationSec) : undefined,
+          mirror_id: ticket.data?.mirror_id,
+        },
+        { onSuccess: (res) => setSavedAt(res.position_label) },
+      )
+    },
+    [episodeId, saveProgress, ticket.data?.mirror_id],
+  )
 
   // качество меняют во время просмотра, поэтому новый билет должен продолжить,
   // а не встать на паузу. Признак живёт до конца серии: дальше решает автозапуск
@@ -252,7 +319,14 @@ export default function PlayerPage() {
               <VideoPlayer
                 ticket={ticket.data}
                 poster={episodePreview(episodeId) ?? undefined}
-                introEndSec={episode?.intro_end_sec}
+                skips={skips.data?.items}
+                skipMode={skipMode}
+                onSkipModeChange={handleSkipMode}
+                onMarkSkip={handleMarkSkip}
+                onClearSkips={handleClearSkips}
+                hasUserSkips={Boolean(skips.data?.items.some((item) => item.is_user))}
+                onSkipped={handleSkipped}
+                onDurationKnown={setPlayedDuration}
                 startAtSec={startAt}
                 onProgress={handleProgress}
                 onEnded={handleEnded}

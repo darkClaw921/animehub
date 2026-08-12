@@ -16,6 +16,7 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import OperationalError
@@ -431,6 +432,36 @@ def _sync_external_ids(
                 row.url = urls[provider]
 
 
+def set_airing(
+    anime: Anime,
+    *,
+    next_episode_at: datetime | None,
+    next_episode_no: int | None = None,
+) -> None:
+    """Проставляет дату следующей серии и выводит из неё день недели и время эфира.
+
+    День недели считается в поясе самого тайтла, а не в UTC: японский эфир в 01:00
+    среды — это 16:00 вторника по UTC, и подпись «ОНГОИНГ · ВТ» назвала бы зрителю
+    не тот день. Пустая дата — не пропуск значения, а снятие: у завершившегося тайтла
+    следующей серии нет, и подпись обязана исчезнуть вместе с ней.
+    """
+    anime.next_episode_at = next_episode_at
+    anime.next_episode_no = next_episode_no if next_episode_at is not None else None
+
+    if next_episode_at is None:
+        anime.airing_day_of_week = None
+        anime.airing_time_local = None
+        return
+
+    try:
+        local = next_episode_at.astimezone(ZoneInfo(anime.airing_tz or "Asia/Tokyo"))
+    except (ZoneInfoNotFoundError, ValueError):
+        # мусор в поясе тайтла не должен ронять обновление расписания
+        local = next_episode_at
+    anime.airing_day_of_week = local.weekday()
+    anime.airing_time_local = local.strftime("%H:%M")
+
+
 def upsert_anime(
     db: Session,
     *,
@@ -461,6 +492,8 @@ def upsert_anime(
     synonyms: Sequence[str] | None = None,
     external_ids: Mapping[str, str] | None = None,
     external_urls: Mapping[str, str] | None = None,
+    next_episode_no: int | None = None,
+    next_episode_at: datetime | None = None,
     created_by_user_id: int | None = None,
 ) -> Anime:
     """Создаёт или обновляет тайтл и возвращает его (без commit — коммитит вызывающий).
@@ -517,6 +550,8 @@ def upsert_anime(
         anime.rating_votes = max(0, rating_votes)
     if age_rating:
         anime.age_rating = clean_title(age_rating)[:16]
+    if next_episode_at is not None:
+        set_airing(anime, next_episode_at=next_episode_at, next_episode_no=next_episode_no)
     if studios:
         anime.studios_json = [clean_title(s) for s in studios if clean_title(s)]
     if synonyms:

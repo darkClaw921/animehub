@@ -12,15 +12,35 @@ import VolumeX from 'lucide-react/dist/esm/icons/volume-x'
 
 import { PlayerMenu } from '@/components/player/PlayerMenu'
 import type { PlayerMenuOption } from '@/components/player/PlayerMenu'
-import type { StreamTicket } from '@/features/player/types'
+import type { SkipSegment, StreamTicket } from '@/features/player/types'
 import { cn } from '@/shared/lib/cn'
+import type { SkipMode } from '@/shared/types/domain'
 import { Button } from '@/ui/Button'
 
 export interface VideoPlayerProps {
   ticket: StreamTicket
   /** Постер показывается, пока не пришёл первый кадр. */
   poster?: string
-  introEndSec?: number | null
+  /** Отрезки для пропуска: опенинг, эндинг, вступление, анонс. */
+  skips?: SkipSegment[]
+  skipMode?: SkipMode
+  onSkipModeChange?: (mode: SkipMode) => void
+  /** Отметка зрителя: одна граница за нажатие, позиция берётся текущая. */
+  onMarkSkip?: (
+    kind: SkipSegment['kind'],
+    edge: 'start' | 'end',
+    positionSec: number,
+    durationSec: number,
+  ) => void
+  onClearSkips?: () => void
+  hasUserSkips?: boolean
+  /** Пропуск состоялся: позицию стоит записать сразу, не дожидаясь очередного такта. */
+  onSkipped?: (positionSec: number, durationSec: number) => void
+  /**
+   * Фактическая длительность файла. Известна только после метаданных, а нужна снаружи:
+   * тайминги пропуска запрашиваются именно под неё.
+   */
+  onDurationKnown?: (durationSec: number) => void
   startAtSec: number
   onProgress: (positionSec: number, durationSec: number) => void
   onEnded: () => void
@@ -44,6 +64,20 @@ export interface VideoPlayerProps {
 
 /** Ступени скорости: до трёхкратной, с половинным шагом на быстром конце. */
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+const SKIPPED_LABELS: Record<string, string> = {
+  opening: 'Опенинг пропущен',
+  ending: 'Эндинг пропущен',
+  recap: 'Вступление пропущено',
+  preview: 'Анонс пропущен',
+}
+
+const SKIP_MODES: { value: SkipMode; label: string }[] = [
+  { value: 'off', label: 'Не предлагать' },
+  { value: 'button', label: 'Кнопкой' },
+  { value: 'auto_opening', label: 'Опенинг — сам' },
+  { value: 'auto_all', label: 'Всё — сам' },
+]
 const SPEED_KEY = 'ah:playback-rate'
 const AUTO_LEVEL = 'auto'
 
@@ -76,7 +110,14 @@ const ICON_BTN = 'text-fg/90 transition-opacity hover:opacity-70 disabled:opacit
 export function VideoPlayer({
   ticket,
   poster,
-  introEndSec,
+  skips,
+  skipMode = 'button',
+  onSkipModeChange,
+  onMarkSkip,
+  onClearSkips,
+  hasUserSkips = false,
+  onSkipped,
+  onDurationKnown,
   startAtSec,
   onProgress,
   onEnded,
@@ -126,6 +167,29 @@ export function VideoPlayer({
   const speedRef = useRef(speed)
   speedRef.current = speed
 
+  const durationKnownRef = useRef(onDurationKnown)
+  durationKnownRef.current = onDurationKnown
+  const skippedRef = useRef(onSkipped)
+  skippedRef.current = onSkipped
+
+  /**
+   * Отрезки и режим пропуска — тоже через ref: они меняются, когда приходит ответ сервера,
+   * а эффект hls.js от них не зависит и пересоздаваться не должен.
+   */
+  const skipsRef = useRef(skips)
+  skipsRef.current = skips
+  const skipModeRef = useRef(skipMode)
+  skipModeRef.current = skipMode
+
+  /**
+   * Отрезки, которые уже пропускались на этом билете. Нужны от двух бед сразу:
+   * timeupdate приходит четыре раза в секунду и успел бы прыгнуть дважды, а зритель,
+   * вернувшийся в заставку вручную, не должен быть выброшен из неё снова.
+   */
+  const consumedRef = useRef<Set<string>>(new Set())
+  const lastTimeRef = useRef(0)
+  const [skipped, setSkipped] = useState<{ label: string; back: number } | null>(null)
+
   /**
    * Смена качества или зеркала меняет источник, а вместе с ним останавливает
    * воспроизведение. Если до подмены смотрели — продолжаем с той же секунды сами.
@@ -138,6 +202,8 @@ export function VideoPlayer({
     if (!video) return
 
     seekedOnce.current = false
+    consumedRef.current = new Set()
+    setSkipped(null)
     setWaiting(true)
     setLevels([])
     setLevelChoice(AUTO_LEVEL)
@@ -229,7 +295,10 @@ export function VideoPlayer({
     if (!video) return
     // источник только что сменился, а вместе с ним сбросилась и скорость
     if (video.playbackRate !== speedRef.current) video.playbackRate = speedRef.current
-    if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration)
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      setDuration(video.duration)
+      durationKnownRef.current?.(video.duration)
+    }
     if (!seekedOnce.current && startAtSec > 0 && startAtSec < (video.duration || Infinity)) {
       video.currentTime = startAtSec
     }
@@ -241,6 +310,35 @@ export function VideoPlayer({
     }
   }, [startAtSec])
 
+  /** Пропуск без спроса — только по точному отрезку и только один раз на серию. */
+  const autoSkip = useCallback((video: HTMLVideoElement) => {
+    const mode = skipModeRef.current
+    if (mode === 'off' || mode === 'button') return
+    if (video.seeking || video.paused) return
+
+    const at = video.currentTime
+    const seg = (skipsRef.current ?? []).find((s) => at >= s.start_sec && at < s.end_sec - 1)
+    if (!seg || !seg.auto_ok || consumedRef.current.has(seg.kind)) return
+    // эндинг сам пропускается только в самом смелом режиме: его музыку слушают намеренно
+    if (seg.kind === 'ending' && mode !== 'auto_all') return
+    // «дальше только титры»: перематывать некуда, за переход отвечает автовоспроизведение
+    if (seg.action === 'next') return
+
+    // помечаем до перемотки: timeupdate приходит четыре раза в секунду и успел бы прыгнуть дважды
+    consumedRef.current.add(seg.kind)
+    video.currentTime = seg.end_sec
+    setSkipped({ label: SKIPPED_LABELS[seg.kind] ?? 'Отрезок пропущен', back: seg.start_sec })
+    skippedRef.current?.(seg.end_sec, video.duration || 0)
+  }, [])
+
+  // столько же живёт «Отменить» в списках: меньше — и зритель не успевает решить,
+  // что пропуск был лишним, а плашка уже исчезла
+  useEffect(() => {
+    if (!skipped) return
+    const timer = window.setTimeout(() => setSkipped(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [skipped])
+
   const handleTimeUpdate = useCallback(() => {
     const video = videoRef.current
     if (!video) return
@@ -248,8 +346,25 @@ export function VideoPlayer({
     if (video.buffered.length) {
       setBuffered(video.buffered.end(video.buffered.length - 1))
     }
+    autoSkip(video)
+    lastTimeRef.current = video.currentTime
     progressRef.current(video.currentTime, video.duration || duration)
-  }, [duration])
+  }, [autoSkip, duration])
+
+  /**
+   * Перемотка назад внутрь заставки — это просьба её посмотреть, а не промах.
+   * Отрезок помечается пропущенным, чтобы автоматика не выбросила зрителя оттуда снова;
+   * кнопка при этом остаётся, уйти можно вручную.
+   */
+  const handleSeeked = useCallback(() => {
+    const video = videoRef.current
+    if (!video || video.currentTime >= lastTimeRef.current) return
+    const inside = (skipsRef.current ?? []).find(
+      (seg) => video.currentTime >= seg.start_sec && video.currentTime < seg.end_sec,
+    )
+    if (inside) consumedRef.current.add(inside.kind)
+    lastTimeRef.current = video.currentTime
+  }, [])
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current
@@ -331,8 +446,13 @@ export function VideoPlayer({
     onQualityChange?.(value, videoRef.current?.currentTime ?? 0)
   }
 
-  const showSkipIntro =
-    Boolean(introEndSec) && current > 1 && current < (introEndSec ?? 0) && playing
+  // Кнопка живёт ровно в границах отрезка: раньше она висела с первой секунды и до
+  // конца опенинга, из-за чего предлагала пропустить то, что ещё не началось.
+  const activeSkip =
+    skipMode === 'off' || !playing
+      ? undefined
+      : (skips ?? []).find((seg) => current >= seg.start_sec && current < seg.end_sec)
+  const showSkip = Boolean(activeSkip) && (activeSkip?.action !== 'next' || Boolean(onNext))
 
   const pct = duration > 0 ? (current / duration) * 100 : 0
   const bufPct = duration > 0 ? (buffered / duration) * 100 : 0
@@ -356,6 +476,7 @@ export function VideoPlayer({
         className="h-full w-full bg-black"
         onLoadedMetadata={handleLoadedMetadata}
         onTimeUpdate={handleTimeUpdate}
+        onSeeked={handleSeeked}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onWaiting={() => setWaiting(true)}
@@ -402,16 +523,46 @@ export function VideoPlayer({
         </button>
       )}
 
-      {showSkipIntro && (
+      {showSkip && activeSkip && (
         <Button
           size="sm"
           variant="subtle"
-          onClick={() => seekTo(introEndSec ?? 0)}
-          rightIcon={<ChevronsRight size={14} />}
-          className="absolute bottom-[92px] right-6 bg-scrim/85 backdrop-blur-sm"
+          onClick={() => {
+            consumedRef.current.add(activeSkip.kind)
+            if (activeSkip.action === 'next') {
+              onNext?.()
+              return
+            }
+            seekTo(activeSkip.end_sec)
+            skippedRef.current?.(activeSkip.end_sec, duration)
+          }}
+          rightIcon={
+            activeSkip.action === 'next' ? <SkipForward size={14} /> : <ChevronsRight size={14} />
+          }
+          // z-10 обязателен: панель управления идёт следом и своей прозрачной верхней
+          // частью накрывает эту кнопку — без слоя она видна, но не нажимается
+          className="absolute bottom-[92px] right-6 z-10 bg-scrim/85 outline outline-1 outline-fg/20 backdrop-blur-sm"
         >
-          Пропустить опенинг
+          {activeSkip.label}
         </Button>
+      )}
+
+      {/* Плашка внутри контейнера, а не общим тостом страницы: в полноэкранном режиме
+          браузер показывает только контейнер, и всё нарисованное снаружи пропадает. */}
+      {skipped && (
+        <div className="absolute bottom-[92px] left-6 z-10 flex items-center gap-3 rounded bg-scrim/85 px-3 py-2 backdrop-blur-sm">
+          <span className="text-ui-sm text-fg/85">{skipped.label}</span>
+          <button
+            type="button"
+            onClick={() => {
+              seekTo(skipped.back)
+              setSkipped(null)
+            }}
+            className="font-mono text-mono-sm text-accent-3 transition-opacity hover:opacity-80"
+          >
+            Вернуть
+          </button>
+        </div>
       )}
 
       <div
@@ -426,10 +577,23 @@ export function VideoPlayer({
             className="absolute inset-y-0 left-0 rounded-pill bg-fg/30"
             style={{ width: `${bufPct}%` }}
           />
-          <div
-            className="absolute inset-y-0 left-0 rounded-pill bg-grad-progress"
-            style={{ width: `${pct}%` }}
-          />
+          {/* Отрезки пропуска поверх прогресса, а не под ним: видно и то, что уже прошло —
+              иначе отметка исчезала бы ровно там, где зритель её и поставил. */}
+          {duration > 0 &&
+            (skips ?? []).map((seg) => (
+              <div
+                key={`${seg.kind}-${seg.start_sec}`}
+                title={`${seg.label} · ${seg.source_label}`}
+                className={cn(
+                  'pointer-events-none absolute inset-y-0 rounded-pill',
+                  seg.is_user ? 'bg-accent-3/85' : 'bg-accent-3/45',
+                )}
+                style={{
+                  left: `${(Math.max(0, seg.start_sec) / duration) * 100}%`,
+                  width: `${((Math.min(seg.end_sec, duration) - seg.start_sec) / duration) * 100}%`,
+                }}
+              />
+            ))}
           <input
             type="range"
             min={0}
@@ -510,6 +674,45 @@ export function VideoPlayer({
           </div>
 
           <div className="flex items-center gap-4">
+            {onSkipModeChange && (
+              <PlayerMenu
+                trigger="Пропуск"
+                title="Пропуск заставок"
+                options={SKIP_MODES.map((mode) => ({ value: mode.value, label: mode.label }))}
+                value={skipMode}
+                onSelect={(value) => onSkipModeChange(value as SkipMode)}
+                actions={
+                  onMarkSkip
+                    ? [
+                        // Заставка не всегда в начале серии, поэтому границы отмечаются
+                        // по отдельности — нажатие там, где она началась, и там, где кончилась.
+                        {
+                          label: 'Опенинг начинается здесь',
+                          onSelect: () => onMarkSkip('opening', 'start', current, duration),
+                        },
+                        {
+                          label: 'Опенинг кончается здесь',
+                          onSelect: () => onMarkSkip('opening', 'end', current, duration),
+                        },
+                        {
+                          label: 'Эндинг начинается здесь',
+                          onSelect: () => onMarkSkip('ending', 'start', current, duration),
+                        },
+                        {
+                          label: 'Эндинг кончается здесь',
+                          onSelect: () => onMarkSkip('ending', 'end', current, duration),
+                        },
+                        {
+                          label: 'Убрать мои отметки',
+                          onSelect: () => onClearSkips?.(),
+                          disabled: !hasUserSkips,
+                        },
+                      ]
+                    : undefined
+                }
+              />
+            )}
+
             <PlayerMenu
               trigger={speedLabel(speed)}
               title="Скорость"

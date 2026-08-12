@@ -399,3 +399,285 @@ def test_guest_landing_payload(client: TestClient) -> None:
     assert body["next_release"]["item"]["episode_label"] == "EP 13"
     assert body["next_release_label"] == "через 6 ч"
     assert len(body["week"]["days"]) == 7
+
+
+# --- дата следующей серии: от каталога до базы ---------------------------------------
+
+
+class _FakeCatalog:
+    """AniList, отвечающий заготовленным телом; считает походы наружу."""
+
+    def __init__(self, media: list[dict] | None = None, error: Exception | None = None) -> None:
+        self.media = media or []
+        self.error = error
+        self.calls: list[dict] = []
+
+    async def post_json(self, url: str, payload: dict, **kwargs):  # noqa: ANN003, ANN201, ARG002
+        self.calls.append(payload.get("variables") or {})
+        if self.error is not None:
+            raise self.error
+        return {"data": {"Page": {"media": self.media}}}
+
+
+def _media(anilist_id: int, *, mal_id: int = 0, status: str = "RELEASING", **airing) -> dict:  # noqa: ANN003
+    body: dict = {
+        "id": anilist_id,
+        "idMal": mal_id or None,
+        "status": status,
+        "episodes": 12,
+        "nextAiringEpisode": None,
+    }
+    if airing:
+        body["nextAiringEpisode"] = {"episode": airing["episode"], "airingAt": airing["airing_at"]}
+    return body
+
+
+def _external(anime_id: int, provider: str, external_id: str) -> None:
+    from app.db.session import session_scope
+    from app.models import AnimeExternalId
+
+    with session_scope() as db:
+        db.add(AnimeExternalId(anime_id=anime_id, provider=provider, external_id=external_id))
+
+
+def test_airing_date_survives_the_import_snapshot() -> None:
+    """Дата обязана пережить сохранение черновика: применяется импорт уже из снапшота."""
+    from app.db.types import utcnow
+    from app.parsers.pipeline import _candidate_from_dict, _candidate_to_dict
+    from app.parsers.types import SourceRef, TitleCandidate
+
+    moment = utcnow() + timedelta(days=3)
+    candidate = TitleCandidate(
+        source=SourceRef(site_slug="anilist", url="https://anilist.co/anime/1"),
+        title_romaji="Red River",
+        next_episode_no=7,
+        next_episode_at=moment,
+        airing_day_of_week=1,
+    )
+
+    restored = _candidate_from_dict(_candidate_to_dict(candidate))
+    assert restored.next_episode_no == 7
+    assert restored.next_episode_at == moment
+    assert restored.airing_day_of_week == 1
+
+
+def test_broken_moment_in_snapshot_does_not_break_import() -> None:
+    from app.parsers.pipeline import _candidate_from_dict
+
+    restored = _candidate_from_dict({"title_romaji": "X", "next_episode_at": "позавчера"})
+    assert restored.next_episode_at is None
+
+
+def test_airing_date_reaches_the_database_through_upsert(fresh_db) -> None:  # noqa: ANN001, ARG001
+    """Дата доезжает до тайтла, а день недели и время выводятся в поясе тайтла."""
+    from app.db.session import session_scope
+    from app.models import Anime
+    from app.services import anime_service
+
+    # 01:30 среды по Токио — это ещё вторник по UTC; зрителю обязан достаться токийский день
+    moment = datetime(2026, 8, 18, 16, 30, tzinfo=ZoneInfo("UTC"))
+
+    with session_scope() as db:
+        anime = anime_service.upsert_anime(
+            db,
+            title_romaji="Red River",
+            status="ongoing",
+            next_episode_no=7,
+            next_episode_at=moment,
+        )
+        anime_id = anime.id
+
+    with session_scope() as db:
+        anime = db.get(Anime, anime_id)
+        assert anime.next_episode_at == moment
+        assert anime.next_episode_no == 7
+        # по UTC это ещё вторник (1), но зрителю называют токийскую среду
+        assert anime.airing_day_of_week == 2
+        assert anime.airing_time_local == "01:30"
+
+    with session_scope() as db:
+        anime_service.set_airing(db.get(Anime, anime_id), next_episode_at=None)
+
+    with session_scope() as db:
+        anime = db.get(Anime, anime_id)
+        assert anime.next_episode_at is None
+        assert anime.next_episode_no is None
+        assert anime.airing_day_of_week is None
+        assert anime.airing_time_local is None
+
+
+def test_catalog_answer_updates_date_and_status(client: TestClient) -> None:  # noqa: ARG001
+    """Ответ каталога переписывает дату и снимает ложное «вышло»."""
+    from app.db.session import session_scope
+    from app.db.types import utcnow
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(slug="red-river", title="Красная река")
+    _external(data["anime_id"], "anilist", "207809")
+    with session_scope() as db:
+        db.get(Anime, data["anime_id"]).status = "released"  # так его пометил сайт-плеер
+
+    airing_at = int((utcnow() + timedelta(days=6)).timestamp())
+    fake = _FakeCatalog([_media(207809, episode=7, airing_at=airing_at)])
+
+    with session_scope() as db:
+        due = schedule_refresh.airing_due(db)
+    assert [row["anime_id"] for row in due] == [data["anime_id"]]
+
+    found = _run(schedule_refresh.ask_catalog(due, adapter=_adapter(fake)))
+    with session_scope() as db:
+        assert schedule_refresh.apply_airing(db, due, found) == 1
+
+    with session_scope() as db:
+        anime = db.get(Anime, data["anime_id"])
+        assert anime.next_episode_no == 7
+        assert anime.status == "ongoing"
+        assert anime.airing_checked_at is not None
+
+    # дата на месте — запись расписания появляется, хотя сайт по-прежнему считает тайтл вышедшим
+    with session_scope() as db:
+        assert schedule_refresh.refresh_schedule(db)["created"] == 1
+
+    body = client.get("/api/v1/schedule/next").json()
+    assert body["item"]["episode_label"] == "EP 7"
+    assert body["countdown"]["total_sec"] > 0
+
+
+def test_finished_title_loses_its_date(client: TestClient) -> None:  # noqa: ARG001
+    """Каталог закрыл тайтл — дата снимается, иначе таймер тикал бы в прошлое."""
+    from app.db.session import session_scope
+    from app.db.types import utcnow
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(next_episode_at=utcnow() + timedelta(days=1), next_episode_no=13)
+    _external(data["anime_id"], "anilist", "154587")
+
+    fake = _FakeCatalog([_media(154587, status="FINISHED")])
+    with session_scope() as db:
+        due = schedule_refresh.airing_due(db)
+    found = _run(schedule_refresh.ask_catalog(due, adapter=_adapter(fake)))
+    with session_scope() as db:
+        schedule_refresh.apply_airing(db, due, found)
+
+    with session_scope() as db:
+        anime = db.get(Anime, data["anime_id"])
+        assert anime.next_episode_at is None
+        assert anime.status == "released"
+
+
+def test_catalog_is_asked_by_mal_id_when_anilist_is_unknown(fresh_db) -> None:  # noqa: ANN001, ARG001
+    """У тайтла может не быть id каталога — тогда спрашиваем по идентификатору MAL."""
+    from app.db.session import session_scope
+    from app.db.types import utcnow
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(slug="only-mal")
+    _external(data["anime_id"], "mal", "31240")
+
+    airing_at = int((utcnow() + timedelta(days=2)).timestamp())
+    fake = _FakeCatalog([_media(21355, mal_id=31240, episode=5, airing_at=airing_at)])
+
+    with session_scope() as db:
+        due = schedule_refresh.airing_due(db)
+    found = _run(schedule_refresh.ask_catalog(due, adapter=_adapter(fake)))
+    with session_scope() as db:
+        assert schedule_refresh.apply_airing(db, due, found) == 1
+
+    assert fake.calls == [{"ids": [31240], "perPage": 50}]
+    with session_scope() as db:
+        assert db.get(Anime, data["anime_id"]).next_episode_no == 5
+
+
+def test_title_without_external_id_is_never_asked(fresh_db) -> None:  # noqa: ANN001, ARG001
+    from app.db.session import session_scope
+    from app.workers.tasks import schedule_refresh
+
+    _seed_anime(slug="donghua-without-catalog")
+    with session_scope() as db:
+        assert schedule_refresh.airing_due(db) == []
+
+
+def test_unknown_title_is_marked_but_broken_catalog_is_not(fresh_db) -> None:  # noqa: ANN001, ARG001
+    """Молчание каталога о тайтле — ответ, а его недоступность — нет: отметка не ставится."""
+    from app.db.session import session_scope
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(slug="unknown-to-catalog")
+    _external(data["anime_id"], "anilist", "999999")
+
+    with session_scope() as db:
+        due = schedule_refresh.airing_due(db)
+
+    silent = _run(schedule_refresh.ask_catalog(due, adapter=_adapter(_FakeCatalog([]))))
+    assert silent == {}
+    with session_scope() as db:
+        schedule_refresh.apply_airing(db, due, silent)
+        assert db.get(Anime, data["anime_id"]).airing_checked_at is not None
+
+    with session_scope() as db:
+        db.get(Anime, data["anime_id"]).airing_checked_at = None
+
+    broken = _FakeCatalog(error=RuntimeError("сеть недоступна"))
+    assert _run(schedule_refresh.ask_catalog(due, adapter=_adapter(broken))) is None
+    with session_scope() as db:
+        assert db.get(Anime, data["anime_id"]).airing_checked_at is None
+
+
+def test_asked_title_is_not_asked_again_right_away(fresh_db) -> None:  # noqa: ANN001, ARG001
+    """Выходящий тайтл переспрашивается не чаще раза в три часа."""
+    from app.db.session import session_scope
+    from app.db.types import utcnow
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(slug="hot-title")
+    _external(data["anime_id"], "anilist", "207809")
+
+    with session_scope() as db:
+        db.get(Anime, data["anime_id"]).airing_checked_at = utcnow() - timedelta(minutes=30)
+    with session_scope() as db:
+        assert schedule_refresh.airing_due(db) == []
+
+    with session_scope() as db:
+        db.get(Anime, data["anime_id"]).airing_checked_at = utcnow() - timedelta(hours=4)
+    with session_scope() as db:
+        assert len(schedule_refresh.airing_due(db)) == 1
+
+
+def test_finished_title_is_rechecked_once_a_day(fresh_db) -> None:  # noqa: ANN001, ARG001
+    """Завершённые переспрашиваются редко, но переспрашиваются: их статус мог быть ложным."""
+    from app.db.session import session_scope
+    from app.db.types import utcnow
+    from app.models import Anime
+    from app.workers.tasks import schedule_refresh
+
+    data = _seed_anime(slug="cold-title")
+    _external(data["anime_id"], "anilist", "154587")
+    with session_scope() as db:
+        anime = db.get(Anime, data["anime_id"])
+        anime.status = "released"
+        anime.airing_checked_at = utcnow() - timedelta(hours=4)
+
+    with session_scope() as db:
+        assert schedule_refresh.airing_due(db) == []
+
+    with session_scope() as db:
+        db.get(Anime, data["anime_id"]).airing_checked_at = utcnow() - timedelta(days=2)
+    with session_scope() as db:
+        assert len(schedule_refresh.airing_due(db)) == 1
+
+
+def _adapter(fake: _FakeCatalog):  # noqa: ANN202
+    from app.parsers.adapters.anilist import AniListAdapter
+
+    return AniListAdapter(fake)
+
+
+def _run(coro):  # noqa: ANN001, ANN202
+    import asyncio
+
+    return asyncio.run(coro)

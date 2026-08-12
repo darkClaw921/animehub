@@ -33,6 +33,10 @@ export const qk = {
     stream: (id: number, mirrorId?: number, quality?: string) =>
       ['episode', 'stream', id, mirrorId ?? null, quality ?? null] as const,
     next: (id: number) => ['episode', 'next', id] as const,
+    // длительность в ключе не для порядка: тайминги верны для конкретного рипа,
+    // и у другого зеркала они другие
+    skips: (id: number, durationSec: number, mirrorId?: number) =>
+      ['episode', 'skips', id, durationSec, mirrorId ?? null] as const,
     lookup: (animeId: string | number, season: number, number: number) =>
       ['episode', 'lookup', String(animeId), season, number] as const,
   },

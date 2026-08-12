@@ -10,6 +10,8 @@ import type {
   MirrorsResponse,
   NextEpisodesResponse,
   ProgressSaveResponse,
+  SkipSegment,
+  SkipsResponse,
   StreamTicket,
 } from '@/features/player/types'
 
@@ -73,6 +75,61 @@ export function useStreamTicket(
     enabled: Boolean(episodeId),
     staleTime: 60_000,
     retry: false,
+  })
+}
+
+/**
+ * Отрезки для пропуска. Запрос ждёт, пока плеер узнает фактическую длительность:
+ * внешний каталог отдаёт тайминги под длину рипа, и с чужой длиной вернёт отрезок,
+ * который промахнётся мимо заставки.
+ */
+export function useEpisodeSkips(
+  episodeId: number | undefined,
+  durationSec: number,
+  mirrorId: number | undefined,
+) {
+  return useQuery({
+    queryKey: qk.episode.skips(episodeId ?? 0, durationSec, mirrorId),
+    queryFn: () =>
+      api.get<SkipsResponse>(`/episodes/${episodeId}/skips`, {
+        duration_sec: durationSec,
+        mirror_id: mirrorId,
+      }),
+    enabled: Boolean(episodeId) && durationSec > 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+}
+
+export interface MarkSkipVars {
+  episodeId: number
+  kind: SkipSegment['kind']
+  start_sec?: number
+  end_sec?: number
+  duration_sec: number
+}
+
+export function useMarkSkip() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ episodeId, ...body }: MarkSkipVars) =>
+      api.put<SkipsResponse>(`/episodes/${episodeId}/skips`, body),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['episode', 'skips', vars.episodeId] })
+      queryClient.invalidateQueries({ queryKey: qk.episode.detail(vars.episodeId) })
+    },
+  })
+}
+
+export function useDeleteSkips() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ episodeId, kind }: { episodeId: number; kind: string }) =>
+      api.delete<SkipsResponse>(`/episodes/${episodeId}/skips/${kind}`),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['episode', 'skips', vars.episodeId] })
+      queryClient.invalidateQueries({ queryKey: qk.episode.detail(vars.episodeId) })
+    },
   })
 }
 

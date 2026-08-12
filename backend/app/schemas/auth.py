@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +42,7 @@ class UserSettings(BaseModel):
     preferred_audio: str | None = None
     list_sort: str = "last_watched"
     per_page: int = 12
+    skip_mode: Literal["off", "button", "auto_opening", "auto_all"] = "button"
 
 
 class UpdateMeRequest(BaseModel):
