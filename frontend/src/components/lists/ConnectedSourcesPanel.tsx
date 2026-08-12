@@ -96,7 +96,8 @@ export function ConnectedSourcesPanel({
       ) : (
         <Link
           to="/import"
-          className="flex items-center justify-center gap-1.5 px-4 py-3.5 font-mono text-mono-sm tracking-[0.2px] text-accent-3 transition-opacity hover:opacity-80"
+          // focus-ring-inset: ссылка прижата к нижней кромке section с overflow-hidden
+          className="focus-ring-inset flex items-center justify-center gap-1.5 px-4 py-3.5 font-mono text-mono-sm tracking-[0.2px] text-accent-3 transition-opacity hover:opacity-80"
         >
           <Plus size={13} aria-hidden />
           Подключить новый источник

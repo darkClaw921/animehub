@@ -13,7 +13,9 @@ export function NeonStreaks({ className }: { className?: string }) {
   return (
     <div
       aria-hidden
-      className={cn('pointer-events-none absolute inset-0 overflow-hidden', className)}
+      // На телевизоре выключено: пять полос с blur(36px) — измеримая нагрузка на GPU
+      // приставки, а украшение фона того не стоит.
+      className={cn('pointer-events-none absolute inset-0 overflow-hidden tv:hidden', className)}
     >
       {STREAKS.map((streak, index) => (
         <span

@@ -16,6 +16,7 @@ interface MirrorTableProps {
   isFetching: boolean
   error: unknown
   onRescan: () => void
+  className?: string
 }
 
 /** Цвет полосы стабильности: зелёный / жёлтый / красный по здоровью зеркала. */
@@ -44,11 +45,12 @@ export function MirrorTable({
   isFetching,
   error,
   onRescan,
+  className,
 }: MirrorTableProps) {
   const total = data?.total ?? 0
 
   return (
-    <section className="flex w-full flex-col gap-3.5">
+    <section className={cn('flex w-full flex-col gap-3.5', className)}>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lead font-semibold text-fg">Источник потока</h2>

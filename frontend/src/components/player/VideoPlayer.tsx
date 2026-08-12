@@ -14,6 +14,7 @@ import { PlayerMenu } from '@/components/player/PlayerMenu'
 import type { PlayerMenuOption } from '@/components/player/PlayerMenu'
 import type { SkipSegment, StreamTicket } from '@/features/player/types'
 import { cn } from '@/shared/lib/cn'
+import { isTvDensity, TV_KEY } from '@/shared/lib/density'
 import type { SkipMode } from '@/shared/types/domain'
 import { Button } from '@/ui/Button'
 
@@ -59,6 +60,15 @@ export interface VideoPlayerProps {
    * с билетом, и без этого флага видео молча вставало бы на паузу.
    */
   autoStart?: boolean
+  /** Кнопка «Назад» пульта, когда снимать больше нечего: ни полного экрана, ни панели. */
+  onExit?: () => void
+  /**
+   * Отсчёт до следующей серии. Живёт он на странице, а показывать его обязан плеер:
+   * боковая панель не видна ни в полном экране, ни в режиме кинозала на телевизоре,
+   * то есть ровно тогда, когда серия и заканчивается.
+   */
+  countdown?: number | null
+  onCountdownCancel?: () => void
   className?: string
 }
 
@@ -80,6 +90,16 @@ const SKIP_MODES: { value: SkipMode; label: string }[] = [
 ]
 const SPEED_KEY = 'ah:playback-rate'
 const AUTO_LEVEL = 'auto'
+/** Сколько панель управления живёт после последнего действия зрителя. */
+const HIDE_AFTER_MS = 2800
+
+/* Перемотка стрелками. Базовый шаг взят из docs/design-notes.md — там описан полный
+   набор горячих клавиш, который до сих пор не был реализован. Разгон нужен пульту:
+   одиночными пятисекундными шагами до нужной минуты пришлось бы нажать двенадцать раз,
+   а серия быстрых нажатий увеличивает шаг втрое за каждый заход. */
+const BASE_SEEK_SEC = 5
+const MAX_SEEK_SEC = 60
+const SEEK_RUN_MS = 400
 
 function speedLabel(rate: number): string {
   return `${rate}×`.replace('.', ',')
@@ -105,7 +125,13 @@ function timeLabel(sec: number): string {
   return `${h > 0 ? `${h}:` : ''}${mm}:${String(s).padStart(2, '0')}`
 }
 
-const ICON_BTN = 'text-fg/90 transition-opacity hover:opacity-70 disabled:opacity-30'
+/**
+ * Паддинг с равным отрицательным отступом: хит-бокс вырастает, оптическая позиция и
+ * расстояния между кнопками не меняются. Без него кнопка равна иконке — замер на
+ * телевизоре давал 27×27 при норме 48, а на десктопе было 18×18.
+ */
+const ICON_BTN =
+  'grid place-items-center rounded p-2 -m-2 text-fg/90 transition-opacity hover:opacity-70 disabled:opacity-30 tv:p-3 tv:-m-3'
 
 export function VideoPlayer({
   ticket,
@@ -126,8 +152,15 @@ export function VideoPlayer({
   onNext,
   onQualityChange,
   autoStart = false,
+  onExit,
+  countdown = null,
+  onCountdownCancel,
   className,
 }: VideoPlayerProps) {
+  const hasSubs = ticket.subtitle_tracks.length > 0
+  // Забирать фокус на кнопку уместно только с пультом: там это экономит навигацию,
+  // а мышью работающему зрителю перехват фокуса только мешает.
+  const [tvDensity] = useState(isTvDensity)
   const videoRef = useRef<HTMLVideoElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const seekedOnce = useRef(false)
@@ -142,6 +175,9 @@ export function VideoPlayer({
   const [waiting, setWaiting] = useState(true)
   const [subsOn, setSubsOn] = useState(false)
   const [controlsShown, setControlsShown] = useState(true)
+  // Полоса перемотки — прозрачный input поверх нарисованного трека, и в фокусе она
+  // ничем себя не выдаёт. Состояние нужно, чтобы подсветить сам трек.
+  const [seekFocused, setSeekFocused] = useState(false)
   const [speed, setSpeed] = useState(storedSpeed)
   // уровни мастер-плейлиста: их видит только плеер, сервер о них не знает
   const [levels, setLevels] = useState<Level[]>([])
@@ -379,11 +415,77 @@ export function VideoPlayer({
     video.currentTime = Math.max(0, sec)
   }, [])
 
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current
+    if (video) video.muted = !video.muted
+  }, [])
+
+  const nudgeVolume = useCallback((delta: number) => {
+    setVolume((prev) => {
+      const next = Math.min(1, Math.max(0, Math.round((prev + delta) * 20) / 20))
+      const video = videoRef.current
+      // Шаг громкости вверх заодно снимает mute: иначе кнопка «громче» на пульте
+      // ничего не делает, и это выглядит поломкой
+      if (video && next > 0) video.muted = false
+      return next
+    })
+  }, [])
+
+  const toggleSubs = useCallback(() => {
+    setSubsOn((prev) => {
+      const next = !prev
+      const tracks = videoRef.current?.textTracks
+      if (tracks) {
+        for (let i = 0; i < tracks.length; i += 1) {
+          tracks[i].mode = next && i === 0 ? 'showing' : 'disabled'
+        }
+      }
+      return next
+    })
+  }, [])
+
+  const toggleFullscreen = useCallback(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    void (
+      document.fullscreenElement ? document.exitFullscreen() : wrap.requestFullscreen()
+    ).catch(() => undefined)
+  }, [])
+
+  const seekRun = useRef({ at: 0, step: BASE_SEEK_SEC, dir: 0 })
+
+  /** Шаг очередной перемотки с учётом разгона: подряд идущие нажатия в одну сторону
+   *  утраивают его, пауза или смена направления сбрасывают к базовому. */
+  const nextSeekStep = useCallback((dir: number) => {
+    const now = performance.now()
+    const run = seekRun.current
+    const continues = now - run.at < SEEK_RUN_MS && run.dir === dir
+    run.step = continues ? Math.min(run.step * 3, MAX_SEEK_SEC) : BASE_SEEK_SEC
+    run.at = now
+    run.dir = dir
+    return run.step
+  }, [])
+
+  /**
+   * Гасить панель только если внутри неё нет фокуса. Иначе автоскрытие и уход курсора
+   * прячут элемент, на котором стоит фокус, браузер сбрасывает фокус в body — и зритель
+   * с пульта остаётся ни на чём.
+   */
+  const hideUnlessFocused = useCallback(() => {
+    const wrap = wrapRef.current
+    if (wrap && wrap.contains(document.activeElement)) return
+    setControlsShown(false)
+  }, [])
+
+  const armHide = useCallback(() => {
+    window.clearTimeout(hideTimer.current)
+    hideTimer.current = window.setTimeout(hideUnlessFocused, HIDE_AFTER_MS)
+  }, [hideUnlessFocused])
+
   const revealControls = useCallback(() => {
     setControlsShown(true)
-    window.clearTimeout(hideTimer.current)
-    hideTimer.current = window.setTimeout(() => setControlsShown(false), 2800)
-  }, [])
+    armHide()
+  }, [armHide])
 
   useEffect(() => () => window.clearTimeout(hideTimer.current), [])
 
@@ -392,24 +494,177 @@ export function VideoPlayer({
     if (video) video.volume = volume
   }, [volume])
 
-  // Пробелом и стрелками управляют, только когда фокус не в поле ввода
+  /**
+   * Пробел и стрелки действуют, только когда фокус не в поле ввода и не на слайдере —
+   * у перемотки и громкости своя раскладка, иначе шаг удвоился бы.
+   *
+   * А вот панель показываем почти при любом нажатии, до разбора самой клавиши. Раньше
+   * проверка на INPUT стояла выше вызова и отсекала слайдеры вместе с текстовыми полями,
+   * а полоса перемотки — первая остановка табуляции в плеере: встав на неё, зритель
+   * с пульта уже никак не мог вернуть скрытую панель.
+   * Исключение — «Назад»: это жест закрытия, и будить им интерфейс незачем.
+   */
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      const tag = (event.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (event.code === 'Space') {
-        event.preventDefault()
-        togglePlay()
-      } else if (event.code === 'ArrowRight') {
-        seekTo((videoRef.current?.currentTime ?? 0) + 10)
-      } else if (event.code === 'ArrowLeft') {
-        seekTo((videoRef.current?.currentTime ?? 0) - 10)
+      const el = event.target as HTMLElement | null
+      const tag = el?.tagName
+      const slider = tag === 'INPUT' && (el as HTMLInputElement).type === 'range'
+      if (tag === 'TEXTAREA' || el?.isContentEditable || (tag === 'INPUT' && !slider)) return
+
+      const at = () => videoRef.current?.currentTime ?? 0
+      const done = () => event.preventDefault()
+
+      // «Назад» разбирается раньше показа панели: это жест закрытия, и будить им интерфейс
+      // неправильно — иначе нажатие одновременно и показывало бы панель, и снимало слой.
+      if (event.keyCode === TV_KEY.backWebOs || event.keyCode === TV_KEY.backTizen) {
+        done()
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+        else if (controlsShown && playing) setControlsShown(false)
+        else onExit?.()
+        return
       }
+
       revealControls()
+
+      // Остальные кнопки пульта приходят только числовым keyCode: имён в event.key у них нет
+      switch (event.keyCode) {
+        case TV_KEY.playPause:
+        case TV_KEY.pause:
+        case TV_KEY.playPauseTizen:
+          done()
+          togglePlay()
+          return
+        case TV_KEY.fastForward:
+          done()
+          seekTo(at() + 30)
+          return
+        case TV_KEY.rewind:
+          done()
+          seekTo(at() - 30)
+          return
+      }
+
+      // Стрелки на слайдере не перехватываем: у перемотки и громкости своя раскладка,
+      // иначе шаг удвоился бы
+      if (slider && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return
+
+      /**
+       * Две роли стрелок на телевизоре. Панель скрыта — они перематывают и меняют
+       * громкость. Панель показана и фокус стоит на кнопке — они должны переносить фокус
+       * по панели, поэтому мы их не трогаем и не гасим: дальше сработает либо
+       * пространственная навигация платформы, либо наш shim.
+       * На десктопе роль всегда одна: там стрелки не средство навигации.
+       */
+      const wrap = wrapRef.current
+      const active = document.activeElement
+      const yieldArrows =
+        tvDensity &&
+        controlsShown &&
+        wrap !== null &&
+        active !== null &&
+        active !== document.body &&
+        wrap.contains(active)
+
+      switch (event.key) {
+        case ' ':
+        case 'k':
+        case 'K':
+        case 'MediaPlayPause':
+          done()
+          togglePlay()
+          break
+        case 'ArrowRight':
+          if (yieldArrows) break
+          done()
+          seekTo(at() + nextSeekStep(1))
+          break
+        case 'ArrowLeft':
+          if (yieldArrows) break
+          done()
+          seekTo(at() - nextSeekStep(-1))
+          break
+        case 'j':
+        case 'J':
+          done()
+          seekTo(at() - 10)
+          break
+        case 'l':
+        case 'L':
+          done()
+          seekTo(at() + 10)
+          break
+        case 'ArrowUp':
+          if (yieldArrows) break
+          done()
+          nudgeVolume(0.05)
+          break
+        case 'ArrowDown':
+          if (yieldArrows) break
+          done()
+          nudgeVolume(-0.05)
+          break
+        case 'm':
+        case 'M':
+          done()
+          toggleMute()
+          break
+        case 'f':
+        case 'F':
+          done()
+          toggleFullscreen()
+          break
+        case 'c':
+        case 'C':
+          if (!hasSubs) break
+          done()
+          toggleSubs()
+          break
+        case 'n':
+        case 'N':
+        case 'MediaTrackNext':
+          if (!onNext) break
+          done()
+          onNext()
+          break
+        case 'MediaTrackPrevious':
+          if (!onPrev) break
+          done()
+          onPrev()
+          break
+        case 'Escape':
+          // Полный экран браузер снимает сам, нам остаётся слой панели
+          if (!document.fullscreenElement && controlsShown && playing) {
+            done()
+            setControlsShown(false)
+          }
+          break
+        default:
+          if (/^[0-9]$/.test(event.key) && duration > 0) {
+            done()
+            seekTo((duration * Number(event.key)) / 10)
+          }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, seekTo, revealControls])
+  }, [
+    togglePlay,
+    seekTo,
+    revealControls,
+    nudgeVolume,
+    toggleMute,
+    toggleSubs,
+    toggleFullscreen,
+    nextSeekStep,
+    onNext,
+    onPrev,
+    onExit,
+    hasSubs,
+    duration,
+    controlsShown,
+    playing,
+    tvDensity,
+  ])
 
   /**
    * Качество приходит двумя разными способами. Мастер-плейлист несёт уровни внутри
@@ -456,15 +711,22 @@ export function VideoPlayer({
 
   const pct = duration > 0 ? (current / duration) * 100 : 0
   const bufPct = duration > 0 ? (buffered / duration) * 100 : 0
-  const hasSubs = ticket.subtitle_tracks.length > 0
 
   return (
     <div
       ref={wrapRef}
       onMouseMove={revealControls}
-      onMouseLeave={() => setControlsShown(false)}
+      onMouseLeave={hideUnlessFocused}
+      // Мышь — не единственный способ добраться до панели: с пульта приходит фокус,
+      // и на него панель обязана отзываться так же.
+      onFocusCapture={revealControls}
+      onBlurCapture={armHide}
       className={cn(
         'group relative aspect-video w-full overflow-hidden rounded-lg bg-black',
+        // Кинозал на телевизоре: видео занимает весь экран без requestFullscreen(), который
+        // на Tizen и части сборок WebOS ненадёжен, — а браузер телевизора и так открыт на
+        // весь экран. Замер до этого: 964×542, то есть треть площади панели 1636×957.
+        'tv:fixed tv:inset-0 tv:z-50 tv:aspect-auto tv:rounded-none',
         className,
       )}
     >
@@ -527,6 +789,8 @@ export function VideoPlayer({
         <Button
           size="sm"
           variant="subtle"
+          // С пультом кнопка пропуска должна срабатывать одним OK, без поиска её фокусом
+          autoFocus={tvDensity}
           onClick={() => {
             consumedRef.current.add(activeSkip.kind)
             if (activeSkip.action === 'next') {
@@ -545,6 +809,27 @@ export function VideoPlayer({
         >
           {activeSkip.label}
         </Button>
+      )}
+
+      {/* Отсчёт до следующей серии. Раньше он жил только в боковой панели страницы —
+          то есть был не виден ни в полном экране, ни в кинозале на телевизоре, ровно
+          там, где серия и заканчивается. Кнопка получает фокус сама, чтобы с пульта
+          хватило одного нажатия OK. */}
+      {countdown !== null && onNext && (
+        <div className="absolute bottom-[92px] right-6 z-20 flex flex-col gap-2.5 rounded-lg border border-fg/15 bg-scrim/90 p-4 backdrop-blur-sm tv:bottom-safe-y tv:mb-24">
+          <span className="font-mono text-mono-sm uppercase tracking-[1px] text-fg-dim">
+            Следующая серия
+          </span>
+          <span className="text-lead text-fg">Через {countdown} с</span>
+          <span className="flex items-center gap-2.5">
+            <Button size="sm" autoFocus={tvDensity} onClick={onNext}>
+              Смотреть сейчас
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onCountdownCancel}>
+              Отмена
+            </Button>
+          </span>
+        </div>
       )}
 
       {/* Плашка внутри контейнера, а не общим тостом страницы: в полноэкранном режиме
@@ -567,11 +852,26 @@ export function VideoPlayer({
 
       <div
         className={cn(
-          'absolute inset-x-0 bottom-0 flex flex-col gap-3.5 bg-gradient-to-t from-black/90 to-transparent px-6 pb-5 pt-16 transition-opacity',
-          controlsShown || !playing ? 'opacity-100' : 'opacity-0',
+          'absolute inset-x-0 bottom-0 flex flex-col gap-3.5 bg-gradient-to-t from-black/90 to-transparent px-6 pb-5 pt-16 transition-[opacity,visibility] duration-200',
+          // visibility, а не одна opacity: прозрачная панель оставалась в порядке
+          // табуляции и ловила клики — двенадцать невидимых остановок для пульта.
+          // visibility переключается дискретно, в конце затухания, так что анимация цела.
+          controlsShown || !playing ? 'opacity-100' : 'invisible opacity-0',
         )}
       >
-        <div className="relative h-[5px] w-full">
+        <div
+          className={cn(
+            // Высоту переключаем мгновенно, без transition: анимация height считает
+            // раскладку каждый кадр, а от индикатора фокуса нужна не плавность, а
+            // чтобы он был заметен сразу.
+            // На телевизоре полоса толще: она же служит хит-боксом для перемотки,
+            // а замер давал 8px при норме 48.
+            'relative w-full',
+            seekFocused
+              ? 'h-[10px] outline outline-2 outline-offset-4 outline-fg tv:h-[14px]'
+              : 'h-[5px] tv:h-[10px]',
+          )}
+        >
           <div className="absolute inset-0 rounded-pill bg-fg/20" />
           <div
             className="absolute inset-y-0 left-0 rounded-pill bg-fg/30"
@@ -603,6 +903,26 @@ export function VideoPlayer({
             aria-label="Позиция воспроизведения"
             onChange={(e) => {
               const next = Number(e.target.value)
+              setCurrent(next)
+              seekTo(next)
+            }}
+            onFocus={() => setSeekFocused(true)}
+            onBlur={() => setSeekFocused(false)}
+            onKeyDown={(event) => {
+              // step={1} нужен мыши для точного перетаскивания, но клавишами так ползти
+              // невозможно: до нужной минуты с пульта было бы шестьдесят нажатий.
+              const step = event.shiftKey ? 60 : 10
+              const known = Number.isFinite(duration) && duration > 0
+              let next = current
+              if (event.key === 'ArrowRight') next = current + step
+              else if (event.key === 'ArrowLeft') next = current - step
+              else if (event.key === 'Home') next = 0
+              else if (event.key === 'End' && known) next = duration
+              else return
+              event.preventDefault()
+              // Верхнюю границу применяем только когда длительность уже известна:
+              // до метаданных duration равен нулю, и clamp выбрасывал бы в начало серии.
+              next = Math.max(0, known ? Math.min(next, duration) : next)
               setCurrent(next)
               seekTo(next)
             }}
@@ -643,14 +963,14 @@ export function VideoPlayer({
               <button
                 type="button"
                 aria-label={muted ? 'Включить звук' : 'Выключить звук'}
-                onClick={() => {
-                  const video = videoRef.current
-                  if (video) video.muted = !video.muted
-                }}
+                  onClick={toggleMute}
                 className={ICON_BTN}
               >
                 {muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
               </button>
+              {/* На телевизоре ползунка нет: 6px по высоте — негодная цель для пульта,
+                  а громкостью там управляют стрелки ↑↓ и аппаратные кнопки самого
+                  телевизора. Кнопка mute остаётся. */}
               <input
                 type="range"
                 min={0}
@@ -664,7 +984,7 @@ export function VideoPlayer({
                   const video = videoRef.current
                   if (video) video.muted = next === 0
                 }}
-                className="h-1 w-[74px] cursor-pointer appearance-none rounded-pill bg-fg/20 accent-fg"
+                className="h-1 w-[74px] cursor-pointer appearance-none rounded-pill bg-fg/20 accent-fg tv:hidden"
               />
             </span>
 
@@ -743,20 +1063,9 @@ export function VideoPlayer({
             {hasSubs && (
               <button
                 type="button"
-                onClick={() => {
-                  setSubsOn((prev) => {
-                    const next = !prev
-                    const tracks = videoRef.current?.textTracks
-                    if (tracks) {
-                      for (let i = 0; i < tracks.length; i += 1) {
-                        tracks[i].mode = next && i === 0 ? 'showing' : 'disabled'
-                      }
-                    }
-                    return next
-                  })
-                }}
+                onClick={toggleSubs}
                 aria-pressed={subsOn}
-                className="flex items-center gap-1.5"
+                className="flex items-center gap-1.5 rounded p-2 -m-2 tv:p-3 tv:-m-3"
               >
                 <Captions size={17} className={subsOn ? 'text-accent-3' : 'text-fg/90'} />
                 <span
@@ -788,14 +1097,7 @@ export function VideoPlayer({
             <button
               type="button"
               aria-label="На весь экран"
-              onClick={() => {
-                const wrap = wrapRef.current
-                if (!wrap) return
-                void (document.fullscreenElement
-                  ? document.exitFullscreen()
-                  : wrap.requestFullscreen()
-                ).catch(() => undefined)
-              }}
+              onClick={toggleFullscreen}
               className={ICON_BTN}
             >
               <Maximize size={17} />

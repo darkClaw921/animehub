@@ -263,9 +263,12 @@ export default function PlayerPage() {
   ].filter(Boolean)
 
   return (
-    <PageShell withFooter withStreaks={false}>
+    <PageShell withFooter withStreaks={false} bareOnTv>
       <div className="page-shell flex flex-col gap-9 pb-24 pt-[52px]">
-        <nav className="flex flex-wrap items-center gap-2.5 font-mono text-mono text-fg-dim">
+        {/* Всё вокруг плеера на телевизоре скрыто: сам плеер уходит в кинозал
+            (fixed inset-0), а крошки, заголовок и таблица зеркал остались бы за ним
+            и лишь давали пульту десятки бесполезных остановок фокуса. */}
+        <nav className="flex flex-wrap items-center gap-2.5 font-mono text-mono text-fg-dim tv:hidden">
           <Link
             to={`/anime/${anime?.slug || animeId}`}
             className="flex items-center gap-2 text-fg-muted transition-colors hover:text-fg"
@@ -279,7 +282,7 @@ export default function PlayerPage() {
           <span className="text-accent-3">Эпизод {episode?.display_number ?? episodeNo}</span>
         </nav>
 
-        <div className="flex flex-wrap items-end justify-between gap-6">
+        <div className="flex flex-wrap items-end justify-between gap-6 tv:hidden">
           <div className="flex flex-col gap-2.5">
             <h1 className="text-h4 font-semibold text-fg lg:text-stat-lg">
               Эпизод {episode?.display_number ?? episodeNo}
@@ -335,10 +338,14 @@ export default function PlayerPage() {
                 onNext={nextNumber ? () => goToEpisode(nextNumber) : undefined}
                 onQualityChange={handleQualityChange}
                 autoStart={resumePlayback}
+                onExit={() => navigate(-1)}
+                countdown={countdown}
+                onCountdownCancel={() => setCountdown(null)}
               />
             )}
 
             <MirrorTable
+              className="tv:hidden"
               data={mirrors.data}
               selectedId={ticket.data?.mirror_id ?? mirrors.data?.selected_mirror_id ?? undefined}
               onSelect={setMirrorId}
@@ -348,7 +355,7 @@ export default function PlayerPage() {
               onRescan={() => mirrors.refetch()}
             />
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 tv:hidden">
               <Button
                 onClick={() =>
                   episodeId && markWatched.mutate({ episodeId, watched: !watched })
@@ -405,6 +412,7 @@ export default function PlayerPage() {
             autoplay={autoplay}
             onAutoplay={setAutoplay}
             countdown={countdown}
+            className="tv:hidden"
           />
         </div>
       </div>
@@ -414,7 +422,7 @@ export default function PlayerPage() {
 
 function PlayerSkeleton() {
   return (
-    <PageShell withFooter withStreaks={false}>
+    <PageShell withFooter withStreaks={false} bareOnTv>
       <div className="page-shell flex flex-col gap-9 pb-24 pt-[52px]">
         <div className="h-4 w-64 rounded skeleton-shimmer" />
         <div className="h-9 w-[520px] max-w-full rounded skeleton-shimmer" />

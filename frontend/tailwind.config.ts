@@ -1,4 +1,5 @@
 import type { Config } from 'tailwindcss'
+import plugin from 'tailwindcss/plugin'
 
 /** Цвет из CSS-переменной с поддержкой модификатора прозрачности (bg-accent/12). */
 const c = (name: string) => `rgb(var(${name}) / <alpha-value>)`
@@ -43,17 +44,20 @@ export default {
         mono: ['Geist Mono Variable', 'Geist Mono', 'ui-monospace', 'monospace'],
       },
 
-      // кегли сняты с экспорта дизайна один в один
+      // Кегли сняты с экспорта дизайна один в один. Девять младших идут через переменные:
+      // чистое ×1.5 от корня оставило бы их на 13–20px, что с трёх метров не читается,
+      // поэтому в ТВ-режиме они поднимаются непропорционально (см. tokens.css). Значения
+      // по умолчанию совпадают с макетом, так что на десктопе ничего не меняется.
       fontSize: {
-        'mono-2xs': ['9px', { lineHeight: '1.1', letterSpacing: '1px' }],
-        'mono-xs': ['10px', { lineHeight: '1.2', letterSpacing: '0.3px' }],
-        'mono-sm': ['11px', { lineHeight: '1.3', letterSpacing: '0.4px' }],
-        mono: ['12px', { lineHeight: '1.3', letterSpacing: '0.3px' }],
-        card: ['14px', { lineHeight: '19px' }],
-        'ui-sm': ['13px', { lineHeight: '1.4' }],
-        ui: ['14px', { lineHeight: '1.4' }],
-        'body-sm': ['14px', { lineHeight: '23px' }],
-        body: ['15px', { lineHeight: '24px' }],
+        'mono-2xs': ['var(--ah-fs-mono-2xs)', { lineHeight: '1.1', letterSpacing: '1px' }],
+        'mono-xs': ['var(--ah-fs-mono-xs)', { lineHeight: '1.2', letterSpacing: '0.3px' }],
+        'mono-sm': ['var(--ah-fs-mono-sm)', { lineHeight: '1.3', letterSpacing: '0.4px' }],
+        mono: ['var(--ah-fs-mono)', { lineHeight: '1.3', letterSpacing: '0.3px' }],
+        card: ['var(--ah-fs-card)', { lineHeight: 'var(--ah-lh-card)' }],
+        'ui-sm': ['var(--ah-fs-ui-sm)', { lineHeight: '1.4' }],
+        ui: ['var(--ah-fs-ui)', { lineHeight: '1.4' }],
+        'body-sm': ['var(--ah-fs-body-sm)', { lineHeight: 'var(--ah-lh-body-sm)' }],
+        body: ['var(--ah-fs-body)', { lineHeight: 'var(--ah-lh-body)' }],
         lead: ['17px', { lineHeight: '27px' }],
         h6: ['19px', { lineHeight: '25px', letterSpacing: '-0.2px' }],
         h5: ['21px', { lineHeight: '28px', letterSpacing: '-0.3px' }],
@@ -74,16 +78,20 @@ export default {
       },
 
       maxWidth: {
-        page: '1240px', // 1440 макета минус поля по 100px
+        // 1240 = 1440 макета минус поля по 100px. В ТВ-режиме переменная становится none:
+        // на экране 1920 этот потолок оставлял по 340px мёртвого поля с каждой стороны.
+        page: 'var(--ah-page-max)',
         canvas: '1440px',
-        card: '420px',
       },
 
       width: {
         sidebar: '264px',
         panel: '380px',
-        player: '856px',
-        list: '832px',
+      },
+
+      spacing: {
+        'safe-x': 'var(--ah-overscan-x)',
+        'safe-y': 'var(--ah-overscan-y)',
       },
 
       boxShadow: {
@@ -131,5 +139,13 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // Вариант tv: для точечных структурных отличий (tv:hidden, tv:grid-cols-5).
+    // Именно селектор-потомок с атрибутом, а не :where(): у :where() специфичность 0,
+    // и он проиграл бы обычным утилитам вроде xl:grid-cols-4. Атрибут даёт (0,2,0)
+    // и надёжно перебивает любой одиночный класс независимо от порядка вывода.
+    plugin(({ addVariant }) => {
+      addVariant('tv', '[data-density="tv"] &')
+    }),
+  ],
 } satisfies Config

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b --noCheck && vite build",
     "typecheck": "tsc -b",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "lint:tv": "node scripts/lint-tv.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.5",

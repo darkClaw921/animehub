@@ -45,7 +45,7 @@ export function EpisodeRowCard({ episode, animeId, current, compact }: EpisodeRo
         'group flex w-full items-center gap-4 rounded-lg border p-3 transition-colors',
         current
           ? 'border-accent bg-accent/12'
-          : 'border-transparent bg-surface hover:border-border hover:bg-surface-2',
+          : 'border-transparent bg-surface hover:border-border hover:bg-surface-2 focus-visible:border-border focus-visible:bg-surface-2',
       )}
     >
       <span
@@ -57,7 +57,7 @@ export function EpisodeRowCard({ episode, animeId, current, compact }: EpisodeRo
         <EpisodeThumb episodeId={episode.id} alt="" />
         <Play
           size={compact ? 16 : 18}
-          className="relative text-fg/90 drop-shadow transition-transform group-hover:scale-110"
+          className="relative text-fg/90 drop-shadow transition-transform group-hover:scale-110 group-focus-visible:scale-110"
           aria-hidden
         />
         {episode.progress_pct > 0 && (

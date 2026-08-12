@@ -12,9 +12,21 @@ export interface RangeSliderProps {
   className?: string
 }
 
+/**
+ * Индикатор фокуса живёт на самой ручке, а не на элементе. Сам input — прозрачная
+ * полоса во всю ширину поверх нарисованного трека, и общее кольцо обводило именно её:
+ * получалась рамка вокруг всего слайдера, вдобавок накрывавшая вторую ручку. Поэтому
+ * кольцо элемента гасим (ring-0 + ring-offset-0) и рисуем его на ::*-thumb.
+ * Взят :focus, а не :focus-visible: у слайдера фокус всегда осмыслен, зато правило
+ * работает и на старых движках телевизоров, где :focus-visible неизвестен.
+ */
+// Значение кольца выписано литералом дважды: сканер Tailwind читает исходник как текст
+// и через интерполяцию шаблонной строки класс не увидит.
 const THUMB =
   'pointer-events-none absolute left-0 top-1/2 h-4 w-full -translate-y-1/2 appearance-none bg-transparent ' +
-  'focus:outline-none ' +
+  'focus:outline-none focus:ring-0 focus:ring-offset-0 ' +
+  '[&:focus::-webkit-slider-thumb]:[box-shadow:0_0_0_var(--ah-focus-w)_rgb(var(--ah-focus-color))] ' +
+  '[&:focus::-moz-range-thumb]:[box-shadow:0_0_0_var(--ah-focus-w)_rgb(var(--ah-focus-color))] ' +
   '[&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 ' +
   '[&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:cursor-pointer ' +
   '[&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-bg ' +

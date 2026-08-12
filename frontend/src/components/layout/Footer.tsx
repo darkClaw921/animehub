@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { api } from '@/shared/api/client'
 import { qk } from '@/shared/api/queryKeys'
+import { cn } from '@/shared/lib/cn'
 import type { MetaSummary } from '@/shared/types/domain'
 
 const COLUMNS = [
@@ -40,7 +41,7 @@ const HEALTH_LABEL: Record<string, string> = {
   down: 'есть недоступные источники',
 }
 
-export function Footer() {
+export function Footer({ className }: { className?: string }) {
   const { data } = useQuery({
     queryKey: qk.meta.summary,
     queryFn: () => api.get<MetaSummary>('/meta/summary'),
@@ -48,7 +49,9 @@ export function Footer() {
   })
 
   return (
-    <footer className="mt-20 border-t border-border bg-surface-sunken">
+    <footer
+      className={cn('mt-20 border-t border-border bg-surface-sunken pb-safe-y', className)}
+    >
       <div className="page-shell grid gap-10 py-14 md:grid-cols-[1.6fr_repeat(3,1fr)]">
         <div className="flex flex-col gap-4">
           <div className="flex items-center gap-2">
@@ -68,7 +71,8 @@ export function Footer() {
               <Link
                 key={link.to}
                 to={link.to}
-                className="text-ui-sm text-fg-muted transition-colors hover:text-fg"
+                // Паддинг гасится отрицательным отступом: цель растёт, колонка не разъезжается
+                className="w-fit rounded px-1 py-1.5 -mx-1 -my-1.5 text-ui-sm text-fg-muted transition-colors hover:text-fg"
               >
                 {link.label}
               </Link>
