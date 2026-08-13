@@ -34,7 +34,26 @@ export function Dropdown({
 }: DropdownProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
   const panelId = useId()
+
+  /**
+   * Закрылись — возвращаем фокус на кнопку. Пункты списка исчезают вместе с панелью,
+   * фокус с них уходит в body, и для пульта это тупик: двигаться дальше не от чего.
+   * Мышью этого не замечаешь, потому что курсор и так на своём месте.
+   */
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true
+      return
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    if (rootRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
+      triggerRef.current?.focus()
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -55,6 +74,7 @@ export function Dropdown({
   return (
     <div ref={rootRef} className={cn('relative', className)}>
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
         aria-expanded={open}

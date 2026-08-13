@@ -17,6 +17,7 @@ interface NextEpisodesPanelProps {
   onAutoplay: (value: boolean) => void
   /** Секунды до перехода: показываются, когда серия доиграла и включён автоплей. */
   countdown: number | null
+  className?: string
 }
 
 export function NextEpisodesPanel({
@@ -27,9 +28,10 @@ export function NextEpisodesPanel({
   autoplay,
   onAutoplay,
   countdown,
+  className,
 }: NextEpisodesPanelProps) {
   return (
-    <aside className="flex w-full flex-col gap-4 lg:w-[360px] lg:shrink-0">
+    <aside className={cn('flex w-full flex-col gap-4 lg:w-[360px] lg:shrink-0', className)}>
       <header className="flex items-center justify-between gap-3">
         <h2 className="text-lead font-semibold text-fg">Следующие эпизоды</h2>
         {data && (
@@ -88,7 +90,7 @@ function NextRow({
     <Link
       to={`/watch/${animeId}/s${seasonNo}/e${item.number}`}
       className={cn(
-        'group flex w-full items-center gap-4 rounded-lg border border-transparent bg-surface p-3 transition-colors hover:border-border hover:bg-surface-2',
+        'group flex w-full items-center gap-4 rounded-lg border border-transparent bg-surface p-3 transition-colors hover:border-border hover:bg-surface-2 focus-visible:border-border focus-visible:bg-surface-2',
         item.is_watched && 'opacity-60',
       )}
     >
@@ -96,7 +98,7 @@ function NextRow({
         <EpisodeThumb episodeId={item.id} alt="" />
         <Play
           size={16}
-          className="relative text-fg/90 drop-shadow transition-transform group-hover:scale-110"
+          className="relative text-fg/90 drop-shadow transition-transform group-hover:scale-110 group-focus-visible:scale-110"
           aria-hidden
         />
       </span>

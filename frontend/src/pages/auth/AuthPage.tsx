@@ -68,7 +68,9 @@ export function AuthPage({ mode }: AuthPageProps) {
     <div className="relative flex min-h-screen flex-col bg-bg">
       <NeonStreaks className="h-[720px]" />
 
-      <div className="relative mx-auto grid w-full max-w-canvas flex-1 items-center gap-16 px-6 py-16 lg:grid-cols-[1fr_minmax(420px,460px)] xl:px-[100px]">
+      {/* Поля держим синхронно с Header: они выравниваются друг с другом только пока
+          заданы одинаково (см. комментарий там же). */}
+      <div className="relative mx-auto grid w-full max-w-canvas flex-1 items-center gap-16 px-6 py-16 tv:px-safe-x lg:grid-cols-[1fr_minmax(420px,460px)] xl:px-[100px]">
         <section className="hidden flex-col gap-10 lg:flex">
           <Link to="/" className="flex items-center gap-2 self-start">
             <CirclePlay size={22} className="text-accent" aria-hidden />

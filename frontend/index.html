@@ -2,7 +2,7 @@
 <html lang="ru" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="robots" content="noindex, nofollow" />
     <title>AnimeHub — все эпизоды аниме в одном месте</title>
@@ -10,6 +10,13 @@
       name="description"
       content="Вставьте ссылку на тайтл с любого сайта — AnimeHub разберёт страницу, найдёт все серии и соберёт их вместе с остальными озвучками и плеерами."
     />
+    <!--
+      Плотность интерфейса выставляется до первой отрисовки. Файл отдельный, а не инлайн:
+      CSP приложения — script-src 'self' без 'unsafe-inline', встроенный скрипт она молча
+      блокирует. Версия в запросе — чтобы обновление файла не осталось в кеше (index.html
+      отдаётся с no-cache, поэтому ссылка обновится сразу). Подробности — в самом density.js.
+    -->
+    <script src="/density.js?v=1"></script>
   </head>
   <body>
     <div id="root"></div>

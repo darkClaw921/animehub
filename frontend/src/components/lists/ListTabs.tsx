@@ -33,7 +33,9 @@ export function ListTabs({
               aria-selected={active}
               onClick={() => onStatusChange(value)}
               className={cn(
-                'flex shrink-0 items-center gap-[7px] whitespace-nowrap border-b-2 px-3.5 py-3 transition-colors',
+                // focus-ring-inset: закладки лежат в overflow-x-auto и занимают его
+                // высоту целиком, поэтому внешнее кольцо срезалось бы со всех сторон
+                'focus-ring-inset flex shrink-0 items-center gap-[7px] whitespace-nowrap border-b-2 px-3.5 py-3 transition-colors',
                 active ? 'border-accent-3' : 'border-transparent hover:border-border',
               )}
             >

@@ -9,6 +9,31 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
+    /* Единственное число, от которого зависит масштаб всего интерфейса: плагин
+       ah-px-to-rem выразил в rem и кегли, и отступы, и ширины. Здесь пин на 16px,
+       чтобы десктоп совпадал с макетом 1:1. */
+    font-size: 16px;
+  }
+
+  /* ×1.5 к корню. Больше нельзя: при ×2 ширины вида w-[360px] превращаются в 720px,
+     и раскладка перестаёт влезать в 1920. Младшие кегли доводятся отдельно
+     переменными --ah-fs-* (tokens.css). */
+  [data-density='tv'] {
+    font-size: 24px;
+  }
+
+  /* Панель поменьше 1080p: множитель тот же, но от меньшей базы. */
+  @media (max-width: 1300px) {
+    [data-density='tv'] {
+      font-size: 20px;
+    }
+  }
+
+  /* Панель 4K, которая не масштабирует сама: без этого 24px читались бы как 12px. */
+  @media (min-width: 2560px) {
+    [data-density='tv'] {
+      font-size: 32px;
+    }
   }
 
   body {
@@ -16,8 +41,39 @@
     text-rendering: optimizeLegibility;
   }
 
-  *:focus-visible {
-    @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-bg;
+  /* Базой идёт голый :focus, и только @supports снимает его там, где :focus-visible
+     поддержан. Причина не в аккуратности: на движках без :focus-visible (старые WebOS
+     и Tizen) правило с этим селектором отбрасывается целиком как неизвестное, и
+     индикатора фокуса не остаётся вообще — пультом по такому интерфейсу не пройти. */
+  /* Кольцо собрано на переменных Tailwind вручную, а не через @apply ring-*: так цвет
+     и толщина приходят из токенов, а композиция с --tw-shadow сохраняется, и кольцо
+     не спорит с shadow-* на том же элементе.
+     Оставляем именно box-shadow, а не outline: ancestor overflow срезает и то и другое,
+     так что outline не дал бы преимущества, зато его глушат тринадцать полей ввода,
+     которым контур внутри рамки не нужен (Header, LandingPage, CatalogFilterBar и др.). */
+  *:focus {
+    @apply outline-none;
+    --tw-ring-color: rgb(var(--ah-focus-color));
+    --tw-ring-offset-color: rgb(var(--ah-bg));
+    --tw-ring-offset-width: var(--ah-focus-offset);
+    --tw-ring-offset-shadow: var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width)
+      var(--tw-ring-offset-color);
+    --tw-ring-shadow: var(--tw-ring-inset) 0 0 0
+      calc(var(--ah-focus-w) + var(--tw-ring-offset-width)) var(--tw-ring-color);
+    box-shadow: var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
+    /* Прокрутка к элементу под фокусом не должна заправлять его под sticky-шапку
+       и под запас на overscan у телевизора. */
+    scroll-margin: 6rem var(--ah-focus-offset) 3rem;
+  }
+
+  @supports selector(:focus-visible) {
+    *:focus {
+      box-shadow: var(--tw-shadow, 0 0 #0000);
+    }
+
+    *:focus-visible {
+      box-shadow: var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
+    }
   }
 
   ::selection {
@@ -46,8 +102,24 @@
     @apply mx-auto w-full max-w-page px-6 xl:px-0;
   }
 
+  /* Одно правило снимает замеренные 340px мёртвого поля с каждой стороны сразу на всех
+     страницах: потолок 1240px уходит, вместо него — запас под overscan.
+     Специфичность (0,2,0) перебивает .page-shell, а на десктопе переменная равна 0px,
+     так что двойного паддинга не возникает по построению. */
+  [data-density='tv'] .page-shell {
+    padding-inline: var(--ah-overscan-x);
+  }
+
+
   .panel {
     @apply rounded-lg border border-border bg-surface;
+  }
+
+  /* Для фокусируемых внутри overflow-hidden и overflow-x-auto: внешний контур режет
+     предок, поэтому кольцо уходит внутрь самого элемента. */
+  .focus-ring-inset:focus {
+    --tw-ring-inset: inset;
+    --tw-ring-offset-width: 0px;
   }
 
   .kicker {
@@ -64,6 +136,17 @@
     background-size: 200% 100%;
     @apply animate-shimmer;
   }
+}
+
+/* Иконки lucide рендерят width/height presentation-атрибутами, до которых плагин px→rem
+   не дотягивается — их 148 штук. CSS presentation-атрибуты перебивает, а zoom (в отличие
+   от transform) вызывает reflow, поэтому и боксы вырастают корректно.
+
+   Правило стоит вне @layer намеренно: в JIT-режиме Tailwind вычищает из слоёв правила,
+   чьи селекторы ссылаются на классы, которых нет в исходниках, — а класс .lucide
+   навешивает уже рантайм lucide-react. Внутри @layer base это правило пропадало из сборки. */
+[data-density='tv'] svg.lucide {
+  zoom: 1.5;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -178,8 +178,12 @@ export default function CatalogPage() {
         />
 
         <div className="flex flex-col gap-8 lg:flex-row">
+          {/* Сайдбар точной настройки скрыт на телевизоре. Он идёт в разметке до сетки,
+              и с пультом путь «вниз от фильтров к первому постеру» проходил бы через
+              двадцать с лишним чекбоксов и ползунок — худший маршрут фокуса в приложении.
+              Базовые фильтры остаются доступны в верхней панели. */}
           <CatalogSidebar
-            className="lg:w-sidebar lg:shrink-0"
+            className="lg:w-sidebar lg:shrink-0 tv:hidden"
             filters={filters}
             reference={reference.data}
             facets={facets.data}
@@ -201,7 +205,7 @@ export default function CatalogPage() {
               <div
                 className={cn(
                   'grid grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3',
-                  filters.view === 'grid' ? 'xl:grid-cols-4' : 'xl:grid-cols-3',
+                  filters.view === 'grid' ? 'xl:grid-cols-4 tv:grid-cols-5' : 'xl:grid-cols-3 tv:grid-cols-4',
                 )}
               >
                 {Array.from({ length: filters.perPage }).map((_, index) => (
@@ -213,7 +217,7 @@ export default function CatalogPage() {
                 aria-busy={refreshing}
                 className={cn(
                   'grid grid-cols-1 gap-x-5 gap-y-6 transition-opacity sm:grid-cols-2 lg:grid-cols-3',
-                  filters.view === 'grid' ? 'xl:grid-cols-4' : 'xl:grid-cols-3',
+                  filters.view === 'grid' ? 'xl:grid-cols-4 tv:grid-cols-5' : 'xl:grid-cols-3 tv:grid-cols-4',
                   refreshing && 'opacity-60',
                 )}
               >

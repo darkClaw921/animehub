@@ -12,16 +12,16 @@ export function ContinueCard({ item }: { item: ContinueItem }) {
   return (
     <Link
       to={watchPath(item.anime_id, item.episode_number)}
-      className="group flex flex-col gap-3 rounded-lg focus-visible:outline-none"
+      className="group flex flex-col gap-3 rounded-lg"
       aria-label={`${item.title}, ${item.short_label}`}
     >
-      <div className="relative flex h-[164px] w-full flex-col justify-between overflow-hidden rounded-lg border border-border bg-grad-thumb p-2.5 transition-colors group-hover:border-accent">
+      <div className="relative flex h-[164px] w-full flex-col justify-between overflow-hidden rounded-lg border border-border bg-grad-thumb p-2.5 transition-colors group-hover:border-accent group-focus-visible:border-accent">
         <EpisodeThumb episodeId={item.episode_id} alt="" />
         <div className="relative flex items-start justify-between">
           <span className="rounded-pill bg-scrim/85 px-2 py-1 font-mono text-mono-xs tracking-[0.3px] text-fg">
             {item.short_label}
           </span>
-          <span className="flex h-[34px] w-[34px] items-center justify-center rounded-pill border border-veil/20 bg-scrim/85 text-fg transition-colors group-hover:bg-accent">
+          <span className="flex h-[34px] w-[34px] items-center justify-center rounded-pill border border-veil/20 bg-scrim/85 text-fg transition-colors group-hover:bg-accent group-focus-visible:bg-accent">
             <Play size={14} aria-hidden />
           </span>
         </div>

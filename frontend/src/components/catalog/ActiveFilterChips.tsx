@@ -21,10 +21,14 @@ export function ActiveFilterChips({ chips, onChange, onReset }: ActiveFilterChip
           key={chip.key}
           type="button"
           onClick={() => onChange(chip.patch)}
-          className="group flex items-center gap-[7px] rounded-pill border border-border bg-surface-2 px-2.5 py-1.5 text-mono text-fg-muted transition-colors hover:border-fg-dim hover:text-fg"
+          className="group flex items-center gap-[7px] rounded-pill border border-border bg-surface-2 px-2.5 py-1.5 text-mono text-fg-muted transition-colors hover:border-fg-dim hover:text-fg focus-visible:border-fg-dim focus-visible:text-fg"
         >
           <span className="max-w-[220px] truncate">{chip.label}</span>
-          <X size={11} aria-hidden className="shrink-0 text-fg-dim group-hover:text-fg" />
+          <X
+            size={11}
+            aria-hidden
+            className="shrink-0 text-fg-dim group-hover:text-fg group-focus-visible:text-fg"
+          />
           <span className="sr-only">снять фильтр</span>
         </button>
       ))}

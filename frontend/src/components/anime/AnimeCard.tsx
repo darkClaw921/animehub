@@ -27,7 +27,7 @@ export function AnimeCard({ item, className }: AnimeCardProps) {
         <PosterArt
           title={item.title}
           src={item.poster_url}
-          className="absolute inset-0 h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
+          className="absolute inset-0 h-full w-full transition-transform duration-300 group-hover:scale-[1.03] group-focus-visible:scale-[1.03]"
           letterClassName="text-title"
         />
 
@@ -53,7 +53,7 @@ export function AnimeCard({ item, className }: AnimeCardProps) {
         )}
       </div>
 
-      <p className="text-card font-semibold text-fg transition-colors group-hover:text-accent-3">
+      <p className="text-card font-semibold text-fg transition-colors group-hover:text-accent-3 group-focus-visible:text-accent-3">
         {item.title}
       </p>
       <p className="font-mono text-mono-sm tracking-[0.3px] text-fg-dim">{meta}</p>
